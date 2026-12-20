@@ -1,0 +1,225 @@
+#include "web.h"
+#include "common.h"
+#include "settings.h"
+#include "fetcher.h"
+#include "ui.h"
+#include "sound.h"
+#include "web_page.h"
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Update.h>
+#include <ArduinoJson.h>
+#include <time.h>
+
+static WebServer server(80);
+static bool sUpdateOk = false;
+
+// Optional password: user "admin", password from settings.
+static bool authed() {
+  if (!gCfg.webPass[0]) return true;
+  if (server.authenticate("admin", gCfg.webPass)) return true;
+  server.requestAuthentication(BASIC_AUTH, FW_NAME);
+  return false;
+}
+
+static void sendJson(JsonDocument& doc, int code = 200) {
+  String out;
+  serializeJson(doc, out);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json", out);
+}
+
+static void handleIndex() {
+  if (!authed()) return;
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html", INDEX_HTML);
+}
+
+static void handleGetConfig() {
+  if (!authed()) return;
+  JsonDocument doc;
+  settingsToJson(gCfg, doc.to<JsonObject>(), false);
+  sendJson(doc);
+}
+
+static void handlePostConfig() {
+  if (!authed()) return;
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"bad JSON\"}");
+    return;
+  }
+  lockData();
+  uint32_t chg = settingsFromJson(gCfg, in.as<JsonObjectConst>());
+  if (chg & CHG_FETCH) {
+    gCfgGen++;
+    gFlights.count = 0;  // old positions are meaningless for a new location
+    gFlights.updatedMs = 0;
+  }
+  unlockData();
+  bool saved = settingsSave();
+  if (chg & CHG_FETCH) fetcherForceRefresh();
+  if (chg & CHG_DISPLAY) uiApplyDisplay();
+  if (chg & CHG_TZ) {
+    setenv("TZ", gCfg.tz, 1);
+    tzset();
+  }
+  if (chg & CHG_VIEW) uiResetView();
+  JsonDocument out;
+  out["ok"] = saved;
+  out["reboot"] = (chg & CHG_REBOOT) != 0;
+  sendJson(out);
+}
+
+static void handleStatus() {
+  if (!authed()) return;
+  JsonDocument doc;
+  doc["fw"] = FW_VERSION;
+  doc["ip"] = WiFi.localIP().toString();
+  doc["host"] = String(gCfg.hostname) + ".local";
+  doc["ssid"] = WiFi.SSID();
+  doc["rssi"] = WiFi.RSSI();
+  doc["uptime"] = millis() / 1000;
+  doc["heap"] = ESP.getFreeHeap();
+  doc["minHeap"] = ESP.getMinFreeHeap();
+  doc["view"] = viewName(uiCurrentView());
+  doc["frameMs"] = uiFrameUs() / 1000;
+  doc["pushMs"] = uiPushUs() / 1000;
+  time_t now = time(nullptr);
+  if (now > 1700000000) {
+    char tb[40];
+    struct tm t;
+    localtime_r(&now, &t);
+    strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M:%S %Z", &t);
+    doc["time"] = tb;
+  }
+  doc["provider"] = providerName(gCfg.provider);
+  lockData();
+  doc["ok"] = gFlights.lastOk;
+  doc["status"] = gFlights.status;
+  doc["http"] = gFlights.lastHttp;
+  doc["count"] = gFlights.count;
+  doc["total"] = gFlights.totalInRadius;
+  doc["age"] = gFlights.updatedMs ? (long)((millis() - gFlights.updatedMs) / 1000) : -1;
+  doc["fetchMs"] = gFlights.lastFetchMs;
+  doc["radiusNm"] = gFlights.radiusNm;
+  doc["okCount"] = gFlights.okCount;
+  doc["errCount"] = gFlights.errCount;
+  unlockData();
+  sendJson(doc);
+}
+
+static void handleAircraft() {
+  if (!authed()) return;
+  JsonDocument doc;
+  JsonArray arr = doc.to<JsonArray>();
+  lockData();
+  int n = min<int>(gFlights.count, 40);
+  for (int i = 0; i < n; i++) {
+    const Aircraft& a = gFlights.ac[i];
+    const EnrichInfo* e = enrichFind(a.hex);
+    JsonObject o = arr.add<JsonObject>();
+    o["hex"] = a.hex;
+    o["flight"] = a.flight;
+    o["reg"] = a.reg[0] ? a.reg : (e ? e->reg : "");
+    o["type"] = a.type[0] ? a.type : (e ? e->icaoType : "");
+    o["sq"] = a.squawk;
+    if (a.onGround) o["alt"] = "ground";
+    else if (a.hasAlt) o["alt"] = a.altFt;
+    if (!isnan(a.gsKt)) o["gs"] = (int)a.gsKt;
+    if (!isnan(a.track)) o["trk"] = (int)a.track;
+    o["dist"] = serialized(String(a.distNm, 2));
+    o["brg"] = (int)a.bearing;
+    if (e && e->hasRoute) {
+      o["route"] = String(e->origIata[0] ? e->origIata : e->origIcao) + "-" +
+                   (e->destIata[0] ? e->destIata : e->destIcao);
+      o["airline"] = e->airline;
+    }
+  }
+  unlockData();
+  sendJson(doc);
+}
+
+static void handleAction() {
+  if (!authed()) return;
+  String a = server.arg("do");
+  uint8_t act = ACT_NONE;
+  if (a == "reboot") act = ACT_REBOOT;
+  else if (a == "wifireset") act = ACT_WIFI_RESET;
+  else if (a == "calibrate") act = ACT_CALIBRATE;
+  else if (a == "nextview") act = ACT_NEXT_VIEW;
+  else if (a == "testsound") {
+    soundChime(false);
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  } else if (a == "factory") {
+    // Every setting back to its default. Wi-Fi (kept by WiFiManager), touch
+    // calibration and colour inversion belong to this board, so they stay.
+    Settings d;
+    settingsDefaults(d);
+    lockData();
+    d.calX0 = gCfg.calX0; d.calX1 = gCfg.calX1; d.calY0 = gCfg.calY0; d.calY1 = gCfg.calY1;
+    d.invert = gCfg.invert;
+    gCfg = d;
+    unlockData();
+    bool ok = settingsSave();
+    server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    if (ok) gPendingAction = ACT_REBOOT;
+    return;
+  } else if (a == "refresh") {
+    fetcherForceRefresh();
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
+  if (act == ACT_NONE) {
+    server.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  gPendingAction = act;
+  server.send(200, "application/json", "{\"ok\":true}");
+}
+
+static void handleUpdateUpload() {
+  if (!authed()) return;
+  HTTPUpload& up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    Serial.printf("[ota] %s\n", up.filename.c_str());
+    sUpdateOk = Update.begin(UPDATE_SIZE_UNKNOWN);
+    if (sUpdateOk) uiMessage("Updating", "Receiving firmware...", nullptr, "Do not power off");
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (sUpdateOk && Update.write(up.buf, up.currentSize) != up.currentSize) sUpdateOk = false;
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (sUpdateOk) sUpdateOk = Update.end(true);
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    sUpdateOk = false;
+  }
+}
+
+static void handleUpdateDone() {
+  if (!authed()) return;
+  if (sUpdateOk) {
+    server.send(200, "application/json", "{\"ok\":true}");
+    gPendingAction = ACT_REBOOT;
+  } else {
+    server.send(500, "application/json", String("{\"ok\":false,\"error\":\"") + Update.errorString() + "\"}");
+  }
+}
+
+void webBegin() {
+  server.on("/", HTTP_GET, handleIndex);
+  server.on("/api/config", HTTP_GET, handleGetConfig);
+  server.on("/api/config", HTTP_POST, handlePostConfig);
+  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/aircraft", HTTP_GET, handleAircraft);
+  server.on("/api/action", HTTP_POST, handleAction);
+  server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
+  server.onNotFound([]() {
+    // captive-portal style redirect for anything unknown
+    server.sendHeader("Location", "/");
+    server.send(302, "text/plain", "");
+  });
+  server.begin();
+}
+
+void webLoop() { server.handleClient(); }
