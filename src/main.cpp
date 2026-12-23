@@ -14,9 +14,12 @@
 #include "ui.h"
 #include "web.h"
 #include "sound.h"
+#include "rollback.h"
 
 SemaphoreHandle_t gLock;
 FlightState gFlights;
+Weather gWeather;
+DayStats gDay;
 volatile uint32_t gCfgGen = 0;
 volatile uint8_t gPendingAction = ACT_NONE;
 
@@ -54,6 +57,8 @@ static void handlePendingAction() {
   uint8_t act = gPendingAction;
   if (act == ACT_NONE) return;
   gPendingAction = ACT_NONE;
+  // a restart asked for on the settings page is not a failed start
+  if (act == ACT_REBOOT || act == ACT_WIFI_RESET) rollbackAccept();
   switch (act) {
     case ACT_REBOOT:
       uiMessage("Restarting", "See you in a moment");
@@ -103,6 +108,7 @@ static void handleInput() {
 void setup() {
   Serial.begin(115200);
   Serial.printf("\n%s %s\n", FW_NAME, FW_VERSION);
+  rollbackBegin();
   gLock = xSemaphoreCreateMutex();
 
   pinMode(PIN_LED_R, OUTPUT);
@@ -127,6 +133,7 @@ void setup() {
   fetcherBegin();
   uiResetView();
   uiShowAddress(15000);
+  rollbackReady();
   Serial.printf("Settings page: http://%s  (http://%s.local)\n", WiFi.localIP().toString().c_str(), gCfg.hostname);
 }
 

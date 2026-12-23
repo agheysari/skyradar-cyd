@@ -25,6 +25,8 @@ struct Settings {
   bool onlineLookup;        // adsbdb.com route/airline/model lookups
   // Units
   uint8_t distUnit, altUnit, spdUnit;
+  uint8_t tempUnit;         // 0 = C, 1 = F
+  uint8_t weatherSrc;       // WeatherSrc; shown if a corner is set to CI_WEATHER
   // Views
   uint8_t rangeIdx;         // radar range preset
   float overheadRadius;     // in distUnit
@@ -40,9 +42,11 @@ struct Settings {
   bool hideGround;
   // Radar look
   bool sweep, labels, altLabels, trails, vectors;
+  uint8_t corner[4];        // CornerItem for each radar corner: top left, top right, bottom left, bottom right
   uint16_t radarShow;       // RS_* bits: optional radar screen elements
   uint16_t ohShow;          // OS_* bits: optional Overhead screen elements
   uint16_t dtShow;          // OS_* card bits + DT_* bits: Details page elements
+  bool trendIcons;          // climb / descend / level icons next to the altitude (panel, Overhead, Details)
   // Display / hardware
   uint8_t brightness;
   uint8_t theme;            // colour theme (0 green, 1 amber, 2 blue, 3 high contrast, 4 night red, 5 midnight, 6 vintage CRT, 7 aurora, 8 sunset, 9 ocean, 10 synthwave, 11 spectrum, 12 neon, 13 ember, 14 graphite, 15 teal, 16 crimson, 17 sand)
@@ -64,13 +68,21 @@ struct Settings {
   char webPass[33];         // optional password for the settings page
 };
 
-// Radar screen elements (Settings::radarShow)
+// What a radar corner shows (Settings::corner). Stored: only add at the end.
+enum CornerItem : uint8_t {
+  CI_NONE = 0, CI_CLOCK, CI_WEATHER, CI_SUN, CI_CLOSEST, CI_SEEN, CI_ALT_KEY, CI_LOC_NAME, CI_DATA_AGE, CI_COUNT
+};
+enum : uint8_t { CORNER_TL = 0, CORNER_TR, CORNER_BL, CORNER_BR };
+
+// Radar screen elements (Settings::radarShow). Clock, data age, location name and
+// weather are only read when migrating to Settings::corner (rsVer 4).
 enum : uint16_t {
   RS_RING_LABELS = 1 << 0, RS_COMPASS = 1 << 1, RS_CLOCK = 1 << 2, RS_DATA_AGE = 1 << 3,
   RS_LOC_NAME = 1 << 4, RS_COUNT = 1 << 5, RS_P_TYPE = 1 << 6, RS_P_AIRLINE = 1 << 7,
   RS_P_ALT = 1 << 8, RS_P_SPEED = 1 << 9, RS_P_DIST = 1 << 10, RS_P_ROUTE = 1 << 11,
   RS_P_REG = 1 << 12,  // registration on its own row (bit 6 is now the type only)
-  RS_ALL = 0x1FFF,
+  RS_WEATHER = 1 << 13, RS_WX_WIND = 1 << 14,
+  RS_ALL = 0x7FFF,
 };
 // Overhead screen elements (Settings::ohShow)
 enum : uint16_t {
@@ -101,6 +113,7 @@ void settingsLoop();
 // secrets=true for NVS storage, false for the web API (secrets replaced by *Set flags)
 void settingsToJson(const Settings& s, JsonObject o, bool secrets);
 uint32_t settingsFromJson(Settings& s, JsonObjectConst o);
+bool cornerShows(const Settings& s, uint8_t item);  // is this CornerItem in any corner?
 
 float rangePreset(uint8_t unit, uint8_t idx);   // in display units
 float toNm(float v, uint8_t unit);

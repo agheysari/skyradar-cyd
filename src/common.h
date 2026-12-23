@@ -5,7 +5,7 @@
 #include <freertos/semphr.h>
 
 #define FW_NAME     "SkyRadar"
-#define FW_VERSION  "1.1.0"
+#define FW_VERSION  "1.2.0"
 
 #define MAX_AIRCRAFT  100   // nearest N aircraft kept per update
 #define TRAIL_LEN     6     // positions remembered per aircraft
@@ -72,10 +72,31 @@ struct EnrichInfo {
   char destIata[5], destIcao[5], destCity[28];
 };
 
+// Since midnight or the last restart, for the configured location
+struct DayStats {
+  uint16_t seen;            // different aircraft
+  char closest[11];         // callsign (or registration) of the closest pass; empty = none yet
+  float closestNm;
+};
+
+// Weather at the configured location
+enum WeatherCond : uint8_t { WX_CLEAR = 0, WX_PARTLY, WX_CLOUDY, WX_FOG, WX_RAIN, WX_SNOW, WX_STORM, WX_COUNT };
+enum WeatherSrc : uint8_t { WS_OPENMETEO = 0, WS_METAR, WS_COUNT };
+struct Weather {
+  uint32_t ts;              // millis() of the last good update, 0 = none
+  uint8_t cond;
+  float tempC, windKt;      // NAN if unknown
+  float windDir;            // degrees the wind comes from, NAN if variable
+  char from[12];            // "Open-Meteo", or the airport's ICAO code
+};
+#define WEATHER_MAX_AGE_MS 7200000UL  // older than this is not shown
+
 struct EnrichReq { char hex[7]; char callsign[9]; };
 
-extern SemaphoreHandle_t gLock;     // guards gFlights, enrichment cache, settings writes
+extern SemaphoreHandle_t gLock;     // guards gFlights, gWeather, gDay, enrichment cache, settings writes
 extern FlightState gFlights;
+extern Weather gWeather;
+extern DayStats gDay;
 extern volatile uint32_t gCfgGen;   // bumped when location/source changes
 
 inline void lockData()   { xSemaphoreTake(gLock, portMAX_DELAY); }

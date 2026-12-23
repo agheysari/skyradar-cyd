@@ -14,3 +14,5 @@ void fetcherSweepAlive();
 // Enrichment (route / airline / aircraft model) - call these with lockData() held.
 void enrichSetWants(const EnrichReq* reqs, uint8_t n);
 const EnrichInfo* enrichFind(const char* hex);
+
+const char* weatherCondName(uint8_t c);

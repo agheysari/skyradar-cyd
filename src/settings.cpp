@@ -24,6 +24,7 @@ void settingsDefaults(Settings& s) {
   s.sweepSec = 0;
   s.onlineLookup = true;
   s.distUnit = DU_NM; s.altUnit = AU_FT; s.spdUnit = SU_KT;
+  s.tempUnit = 0; s.weatherSrc = WS_OPENMETEO;
   s.rangeIdx = 3;
   s.overheadRadius = 3.0f;
   s.overheadMaxAltFt = 0;
@@ -37,8 +38,11 @@ void settingsDefaults(Settings& s) {
   s.hideGround = true;
   s.sweep = true; s.labels = true; s.altLabels = true; s.trails = true; s.vectors = true;
   s.radarShow = RS_ALL;
+  s.corner[CORNER_TL] = CI_CLOCK; s.corner[CORNER_TR] = CI_DATA_AGE;
+  s.corner[CORNER_BL] = CI_WEATHER; s.corner[CORNER_BR] = CI_SUN;
   s.ohShow = OS_ALL;
   s.dtShow = DT_ALL;
+  s.trendIcons = true;
   s.brightness = 200;
   s.theme = 0; s.nightTheme = false;
   s.nightDim = false; s.nightFrom = 22; s.nightTo = 7; s.nightBrightness = 20;
@@ -62,7 +66,17 @@ void settingsLoad() {
   if (deserializeJson(doc, js)) return;
   settingsFromJson(gCfg, doc.as<JsonObjectConst>());
   // before rsVer 2 one switch covered type and registration: keep showing both
-  if (!doc["rsVer"].is<int>() && (gCfg.radarShow & RS_P_TYPE)) gCfg.radarShow |= RS_P_REG;
+  int rsVer = doc["rsVer"] | 1;
+  if (rsVer < 2 && (gCfg.radarShow & RS_P_TYPE)) gCfg.radarShow |= RS_P_REG;
+  // rsVer 3 added the weather: start with it on, as in a new device
+  if (rsVer < 3) gCfg.radarShow |= RS_WEATHER | RS_WX_WIND;
+  // before rsVer 4 each corner had fixed content with a switch
+  if (rsVer < 4) {
+    const uint16_t m = gCfg.radarShow;
+    gCfg.corner[CORNER_TL] = m & RS_CLOCK ? CI_CLOCK : CI_NONE;
+    gCfg.corner[CORNER_TR] = m & RS_DATA_AGE ? CI_DATA_AGE : CI_NONE;
+    gCfg.corner[CORNER_BL] = m & RS_WEATHER ? CI_WEATHER : m & RS_LOC_NAME ? CI_LOC_NAME : CI_NONE;
+  }
   // secrets are only accepted from storage through these keys
   JsonObjectConst o = doc.as<JsonObjectConst>();
   strlcpy(gCfg.apiKey, o["apiKey"] | "", sizeof(gCfg.apiKey));
@@ -103,6 +117,8 @@ void settingsToJson(const Settings& s, JsonObject o, bool secrets) {
   o["distUnit"] = s.distUnit;
   o["altUnit"] = s.altUnit;
   o["spdUnit"] = s.spdUnit;
+  o["tempUnit"] = s.tempUnit;
+  o["weatherSrc"] = s.weatherSrc;
   o["rangeIdx"] = s.rangeIdx;
   o["overheadRadius"] = s.overheadRadius;
   o["overheadMaxAltFt"] = s.overheadMaxAltFt;
@@ -121,9 +137,14 @@ void settingsToJson(const Settings& s, JsonObject o, bool secrets) {
   o["trails"] = s.trails;
   o["vectors"] = s.vectors;
   o["radarShow"] = s.radarShow;
-  o["rsVer"] = 2;
+  o["cornerTL"] = s.corner[CORNER_TL];
+  o["cornerTR"] = s.corner[CORNER_TR];
+  o["cornerBL"] = s.corner[CORNER_BL];
+  o["cornerBR"] = s.corner[CORNER_BR];
+  o["rsVer"] = 4;
   o["ohShow"] = s.ohShow;
   o["dtShow"] = s.dtShow;
+  o["trendIcons"] = s.trendIcons;
   o["brightness"] = s.brightness;
   o["theme"] = s.theme;
   o["nightTheme"] = s.nightTheme;
@@ -235,6 +256,8 @@ uint32_t settingsFromJson(Settings& s, JsonObjectConst o) {
   if (getNum(o, "distUnit", s.distUnit, 0, 2)) chg |= CHG_FETCH;
   getNum(o, "altUnit", s.altUnit, 0, 1);
   getNum(o, "spdUnit", s.spdUnit, 0, 2);
+  getNum(o, "tempUnit", s.tempUnit, 0, 1);
+  getNum(o, "weatherSrc", s.weatherSrc, 0, WS_COUNT - 1);
   if (getNum(o, "rangeIdx", s.rangeIdx, 0, RANGE_COUNT - 1)) chg |= CHG_FETCH;
   if (getNum(o, "overheadRadius", s.overheadRadius, 0.2, 50)) chg |= CHG_FETCH;
   getNum(o, "overheadMaxAltFt", s.overheadMaxAltFt, 0, 60000);
@@ -253,8 +276,13 @@ uint32_t settingsFromJson(Settings& s, JsonObjectConst o) {
   getBool(o, "trails", s.trails);
   getBool(o, "vectors", s.vectors);
   getNum(o, "radarShow", s.radarShow, 0, 0xFFFF);
+  getNum(o, "cornerTL", s.corner[CORNER_TL], 0, CI_COUNT - 1);
+  getNum(o, "cornerTR", s.corner[CORNER_TR], 0, CI_COUNT - 1);
+  getNum(o, "cornerBL", s.corner[CORNER_BL], 0, CI_COUNT - 1);
+  getNum(o, "cornerBR", s.corner[CORNER_BR], 0, CI_COUNT - 1);
   getNum(o, "ohShow", s.ohShow, 0, 0xFFFF);
   getNum(o, "dtShow", s.dtShow, 0, 0xFFFF);
+  getBool(o, "trendIcons", s.trendIcons);
   if (getNum(o, "brightness", s.brightness, 5, 255)) chg |= CHG_DISPLAY;
   if (getNum(o, "theme", s.theme, 0, 17)) chg |= CHG_DISPLAY;
   if (getBool(o, "nightTheme", s.nightTheme)) chg |= CHG_DISPLAY;
@@ -280,6 +308,12 @@ uint32_t settingsFromJson(Settings& s, JsonObjectConst o) {
   if (!s.hostname[0]) strlcpy(s.hostname, "skyradar", sizeof(s.hostname));
   if (!(s.viewMask & (1 << s.startView))) s.startView = __builtin_ctz(s.viewMask);
   return chg;
+}
+
+bool cornerShows(const Settings& s, uint8_t item) {
+  for (uint8_t c : s.corner)
+    if (c == item) return true;
+  return false;
 }
 
 float rangePreset(uint8_t unit, uint8_t idx) {

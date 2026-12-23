@@ -8,8 +8,8 @@ Each screen is laid out for the 320×240 panel in landscape. To change screen, t
 
 | Screen | What's on it |
 |---|---|
-| **Radar** | A 240×240 scope with range rings, a north marker and an animated sweep. Aircraft are drawn as arrows coloured by altitude (orange is low, magenta is above 40,000 ft). Each has a callsign tag, altitude in hundreds of ft with a climb/descent arrow, a position trail and a 1-minute heading line. The 80 px side panel has **−/+** range buttons (2–150 nm / 5–250 km / 2–150 mi), the selected or nearest flight (callsign, type, registration, airline, altitude with a climb/descent icon, speed, distance, route), and a VIEW button. Tap an aircraft to select it: the button becomes **DETAILS**. |
-| **Overhead** | A full-screen card for whatever is overhead right now: large callsign, airline, route (e.g. **LHR → KRK** with city names), aircraft model, registration, ICAO type and squawk. Below are tiles for altitude (plus vertical rate and a climb/descend/level icon), speed, heading (with an arrow) and distance/direction. Tap left or right to step through several aircraft. With nothing overhead it shows "Clear skies" and the next closest aircraft. |
+| **Radar** | A 240×240 scope with range rings, a north marker and an animated sweep. Aircraft are drawn as arrows coloured by altitude (orange is low, magenta is above 40,000 ft). Each has a callsign tag, altitude in hundreds of ft with a climb/descent arrow, a position trail and a 1-minute heading line. The 80 px side panel has **−/+** range buttons (2–150 nm / 5–250 km / 2–150 mi), the selected or nearest flight (callsign, type, registration, airline, altitude with a climb/descent icon, speed, distance, route), and a VIEW button. Each corner shows something you choose: clock and date, weather, sunrise and sunset, the closest plane today, planes seen today, an altitude colour key, the location name or the data age. Tap an aircraft to select it: the button becomes **DETAILS**. |
+| **Overhead** | A full-screen card for whatever is overhead right now: large callsign, airline, route (e.g. **LHR → KRK** with city names), aircraft model, registration, ICAO type and squawk. Below are tiles for altitude (plus vertical rate and a climb/descend/level icon), speed, heading (with an arrow) and distance/direction. Tap left or right to step through several aircraft, or the back arrow to return to the start-up view. With nothing overhead it shows "Clear skies" and the next closest aircraft, with its model, altitude, speed and heading. |
 | **Details** | Opened from the radar with an aircraft selected. The Overhead card for that aircraft, plus an info line with ICAO hex, squawk, category, owner and position. Each part can be switched off under On screen → Details page. Tap anywhere to go back to the radar. If the aircraft leaves the feed, the screen counts down and returns to the start-up view. |
 | **Nearest** | A table of the 9 nearest aircraft: flight, type, altitude (colour-coded, with a climb/descent marker), speed, distance and direction. Tap a row to show that aircraft on the radar. |
 | **Info** | The settings URL in large text, `http://skyradar.local`, Wi-Fi network and signal, feed status, location, local time and time zone, uptime and firmware version. |
@@ -18,7 +18,7 @@ On start-up, a screen shows the settings address for 15 s. After that it is alwa
 
 **Extras:**
 - The device switches to Overhead automatically when a plane arrives. It switches back when the plane has gone, or after a set time. "Clear skies" is only shown if you (or auto-cycle) opened Overhead.
-- **Climb/descent icons:** an up or down triangle next to the altitude. Level flight (up to 300 ft/min either way) shows a flat bar on Overhead and Details, and no icon on the radar.
+- **Climb/descent icons:** an up or down triangle next to the altitude. Level flight (up to 300 ft/min either way) shows a flat bar on Overhead and Details, and no icon on the radar. One switch under On screen hides them all.
 - It plays a **flyby chime** when a new plane comes overhead.
 - **RGB LED:** blinks green while something is overhead and red for emergency squawks (7500/7600/7700). Emergency aircraft are also boxed in red on the radar.
 - **Night dimming** and **quiet hours**, so the screen and chime don't disturb you at night.
@@ -32,6 +32,8 @@ On start-up, a screen shows the settings address for 15 s. After that it is alwa
 | **OpenSky Network** | optional | Anonymous: one update every ~4 min. A free account (OAuth2 client ID and secret) allows one every 25 s. Has no aircraft type, so the type is looked up online. |
 | **Custom** | optional | Your own receiver (readsb / tar1090 / dump1090 `aircraft.json`) or any readsb-compatible API. The URL template accepts `{lat}` `{lon}` `{radius}` `{radius_km}` `{key}`. An API key can also be sent as an HTTP header. |
 
+**Weather** comes from [Open-Meteo](https://open-meteo.com/) (default, a forecast model for your exact spot) or from the nearest airport's latest report (METAR, via aviationweather.gov). Both are free without a key; Open-Meteo's free service is for non-commercial use. It is updated every 15 minutes.
+
 Routes, airline names and aircraft models come from **adsbdb.com** (free, no key). They are looked up only for the selected, overhead and nearest flights, and are cached. An offline table of common airlines and types is used as a fallback. Routes come from schedules and can occasionally be wrong.
 
 ## Settings page
@@ -43,7 +45,9 @@ Open `http://<device-ip>` or `http://skyradar.local`. You can set:
 - **Views:** which screens are in the cycle, start-up screen, radar range, overhead radius and ceiling, auto-switch to Overhead and how long to stay there (until the plane leaves, or a number of seconds), how long to stay on Details once its flight is gone, auto-cycle timer.
 - **Filters:** minimum and maximum altitude, hide aircraft on the ground.
 - **Sweep speed:** one turn per data refresh (default), or a set number of seconds per turn. While the sweep is on screen, each refresh is requested as the beam passes north.
-- **On screen:** switch each element of the Radar and Overhead screens on or off: sweep, labels, trails, vectors, ring distances, compass letters, clock, data age, location name, and each side-panel field; on Overhead the airline, route, model, registration line, each tile (the rest share the width) and "next closest".
+- **On screen:** switch each element of the Radar and Overhead screens on or off: sweep, labels, trails, vectors, ring distances, compass letters, and each side-panel field; on Overhead the airline, route, model, registration line, each tile (the rest share the width) and "next closest". One switch covers the climb/descend/cruise icons on all screens with them.
+- **Radar corners** (under On screen): what each of the four corners shows, or nothing. The "today" items count from midnight or the last restart, for aircraft within the radar range (or the overhead radius if that is larger). Planes seen is approximate (about 1% low on a busy day).
+- **Radar weather** (under On screen): wind line, source (Open-Meteo or nearest airport), °C or °F.
 - **Units:** nm/km/mi, ft/m, kt/km/h/mph.
 - **Display** (in collapsible groups): colour theme picked from preview cards (multi-colour on black: Spectrum, Neon, Ember; multi-colour on tinted backgrounds: Aurora, Sunset, Ocean, Synthwave; classic: Amber, Arctic blue, Midnight, Graphite, Teal, Crimson, Sand, High contrast; single colour: Military green, Vintage CRT, Night red), brightness, night hours with dimming and an optional switch to Night red, rotate 180°, invert colours, LED alerts, touch calibration.
 - **Flyby chime:** on/off, volume, quiet hours, test button.
@@ -74,6 +78,8 @@ The device stores a POSIX time-zone rule worked out by your browser from its own
 
 Later updates can be uploaded from the settings page using `.pio/build/cyd/firmware.bin`, so you don't need a USB cable again.
 
+**If an update goes wrong,** the device goes back to the version it had. New firmware runs on trial for about a minute: it is kept once the screen, Wi-Fi and settings page have all worked for 30 seconds. If it crashes or restarts before that, or isn't working within 5 minutes, the previous version starts again and the settings page says so. Keep the device powered during that minute, as cutting the power also counts as a failed start. This protects updates sent from version 1.2.0 or later, over Wi-Fi. It does not apply to flashing over USB.
+
 ## Hardware notes
 
 - **Touch:** if taps land in the wrong place, press *Calibrate touch on device* on the settings page and touch the two crosshairs.
@@ -89,6 +95,7 @@ src/fetcher.cpp       background task: provider APIs (streamed JSON), adsbdb loo
 src/ui.cpp            all screens, touch handling, auto view logic, LED
 src/web.cpp           settings web server + JSON API + OTA update
 src/settings.cpp      settings struct, JSON <-> NVS storage
+src/rollback.cpp      trial period for new firmware, return to the old version
 src/sound.cpp         DAC-synthesised chime on GPIO26
 src/lookup.cpp        offline airline / aircraft type tables
 web/index.html        settings page (embedded into the firmware at build time)

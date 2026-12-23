@@ -492,6 +492,48 @@ static void finishList() {
   }
 }
 
+// Counts for "today", from the aircraft just fetched. Call with lockData() held.
+static void updateDay() {
+  // One bit per aircraft address, hashed. Exact counting would need a list of
+  // every address; this undercounts by about 1% at 700 aircraft a day.
+  static uint8_t bits[4096];
+  static int day = -1;
+  static float lat = NAN, lon = NAN;
+  int today = -1;
+  time_t now = time(nullptr);
+  if (now > 1700000000) {
+    struct tm t;
+    localtime_r(&now, &t);
+    today = t.tm_yday;
+  }
+  // the clock being set for the first time is not a new day
+  if ((day >= 0 && today != day) || lat != sCfg.lat || lon != sCfg.lon) {
+    memset(bits, 0, sizeof(bits));
+    memset(&gDay, 0, sizeof(gDay));
+    lat = sCfg.lat;
+    lon = sCfg.lon;
+  }
+  if (today >= 0) day = today;
+  for (int i = 0; i < sCount; i++) {
+    const Aircraft& a = sWork[i];
+    if (a.onGround || a.hex[0] == '~') continue;
+    uint32_t h = (uint32_t)strtoul(a.hex, nullptr, 16) * 2654435761UL >> 17;  // 15 bits
+    if (!(bits[h >> 3] & (1 << (h & 7)))) {
+      bits[h >> 3] |= 1 << (h & 7);
+      gDay.seen++;
+    }
+  }
+  for (int i = 0; i < sCount; i++) {  // sorted by distance: the first one in the air is the closest
+    const Aircraft& a = sWork[i];
+    if (a.onGround) continue;
+    if (!gDay.closest[0] || a.distNm < gDay.closestNm) {
+      strlcpy(gDay.closest, a.flight[0] ? a.flight : a.reg[0] ? a.reg : a.hex, sizeof(gDay.closest));
+      gDay.closestNm = a.distNm;
+    }
+    break;
+  }
+}
+
 static bool doFetch() {
   uint32_t gen = gCfgGen;
   lockData();
@@ -511,6 +553,7 @@ static bool doFetch() {
     gFlights.updatedMs = millis();
     gFlights.lastFetchMs = millis() - t0;
     gFlights.radiusNm = sRadiusNm;
+    updateDay();
   }
   unlockData();
   setStatus(true, 200, "OK - %u aircraft", sTotal);
@@ -643,6 +686,141 @@ static void processEnrichment() {
   unlockData();
 }
 
+// ---------------------------------------------------------------- weather
+
+const char* weatherCondName(uint8_t c) {
+  static const char* const N[] = {"clear", "partly cloudy", "cloudy", "fog", "rain", "snow", "thunderstorm"};
+  return c < WX_COUNT ? N[c] : "?";
+}
+
+// WMO weather codes, as used by Open-Meteo
+static uint8_t condFromWmo(int c) {
+  if (c <= 1) return WX_CLEAR;
+  if (c == 2) return WX_PARTLY;
+  if (c == 3) return WX_CLOUDY;
+  if (c <= 48) return WX_FOG;
+  if (c <= 67) return WX_RAIN;
+  if (c <= 77) return WX_SNOW;
+  if (c <= 82) return WX_RAIN;
+  if (c <= 86) return WX_SNOW;
+  return WX_STORM;
+}
+
+// METAR present weather ("-SHSN BLSN", "VCTS", ...) and the most cloud reported
+static uint8_t condFromMetar(const char* wx, const char* cover) {
+  bool ts = false, snow = false, rain = false, fog = false;
+  char b[48];
+  strlcpy(b, wx, sizeof(b));
+  char* save;
+  for (char* t = strtok_r(b, " ", &save); t; t = strtok_r(nullptr, " ", &save)) {
+    if (!strncmp(t, "VC", 2)) continue;  // in the vicinity, not here
+    if (strstr(t, "TS")) ts = true;
+    if (strstr(t, "SN") || strstr(t, "SG") || strstr(t, "PL") || strstr(t, "GS") || strstr(t, "IC")) snow = true;
+    if (strstr(t, "RA") || strstr(t, "DZ") || strstr(t, "GR") || strstr(t, "UP")) rain = true;
+    if (strstr(t, "FG") || strstr(t, "FU") || strstr(t, "HZ")) fog = true;
+  }
+  if (ts) return WX_STORM;
+  if (snow) return WX_SNOW;
+  if (rain) return WX_RAIN;
+  if (fog) return WX_FOG;
+  if (!strcmp(cover, "FEW") || !strcmp(cover, "SCT")) return WX_PARTLY;
+  if (!strcmp(cover, "BKN") || !strcmp(cover, "OVC") || !strcmp(cover, "OVX")) return WX_CLOUDY;
+  return WX_CLEAR;
+}
+
+static bool fetchOpenMeteo(float lat, float lon, Weather& w) {
+  char url[224];
+  snprintf(url, sizeof(url),
+           "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
+           "&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=kn", lat, lon);
+  HTTPClient http;
+  if (!beginGet(http, url)) return false;
+  bool ok = false;
+  if (http.GET() == 200) {
+    JsonDocument filter, doc;
+    filter["current"] = true;
+    BufStream bs(*http.getStreamPtr(), isChunked(http));
+    JsonObjectConst c;
+    if (!deserializeJson(doc, bs, DeserializationOption::Filter(filter))) c = doc["current"];
+    if (c["temperature_2m"].is<float>()) {
+      w.tempC = c["temperature_2m"];
+      w.cond = condFromWmo(c["weather_code"] | 3);
+      w.windKt = numOr(c["wind_speed_10m"], NAN);
+      w.windDir = numOr(c["wind_direction_10m"], NAN);
+      strlcpy(w.from, "Open-Meteo", sizeof(w.from));
+      ok = true;
+    }
+  }
+  http.end();
+  return ok;
+}
+
+// Report of the nearest airport that has one: look close by first, then wider.
+static bool fetchMetar(float lat, float lon, Weather& w) {
+  for (float d : {1.0f, 3.0f}) {
+    float dLon = min(d / max(cosf(lat * DEG2RAD), 0.1f), 20.0f);
+    char url[160];
+    snprintf(url, sizeof(url), "https://aviationweather.gov/api/data/metar?format=json&bbox=%.2f,%.2f,%.2f,%.2f",
+             max(lat - d, -90.0f), max(lon - dLon, -180.0f), min(lat + d, 90.0f), min(lon + dLon, 180.0f));
+    HTTPClient http;
+    if (!beginGet(http, url)) return false;
+    int code = http.GET();
+    float best = 1e9f;
+    if (code == 200) {
+      JsonDocument filter;
+      for (const char* k : {"icaoId", "temp", "wdir", "wspd", "wxString", "cover", "lat", "lon"}) filter[k] = true;
+      BufStream bs(*http.getStreamPtr(), isChunked(http));
+      if (nextNonWs(bs, true) == '[')
+        forEachElement(bs, &filter, [&](JsonDocument& doc) {
+          JsonObjectConst o = doc.as<JsonObjectConst>();
+          if (!o["temp"].is<float>() || !o["lat"].is<float>() || !o["lon"].is<float>()) return;
+          float dist, brg;
+          distBearing(lat, lon, o["lat"], o["lon"], dist, brg);
+          if (dist >= best) return;
+          best = dist;
+          w.tempC = o["temp"];
+          w.cond = condFromMetar(o["wxString"] | "", o["cover"] | "");
+          w.windKt = numOr(o["wspd"], NAN);
+          w.windDir = numOr(o["wdir"], NAN);  // "VRB" when variable
+          copyTrim(w.from, sizeof(w.from), o["icaoId"] | "");
+        });
+    }
+    http.end();
+    if (best < 1e9f) return true;
+    if (code != 200 && code != 204) return false;  // 204 = no stations in the box
+  }
+  return false;
+}
+
+static void processWeather() {
+  static float lat = NAN, lon = NAN;
+  static uint8_t src = 255;
+  static uint32_t next = 0;
+  if (!cornerShows(gCfg, CI_WEATHER)) return;
+  lockData();
+  if (lat != gCfg.lat || lon != gCfg.lon || src != gCfg.weatherSrc) {
+    lat = gCfg.lat;
+    lon = gCfg.lon;
+    src = gCfg.weatherSrc;
+    gWeather.ts = 0;  // belongs to the old place or source
+    next = millis();
+  }
+  unlockData();
+  if ((int32_t)(millis() - next) < 0) return;
+  Weather w;
+  memset(&w, 0, sizeof(w));
+  bool ok = src == WS_METAR ? fetchMetar(lat, lon, w) : fetchOpenMeteo(lat, lon, w);
+  next = millis() + (ok ? 900000UL : 120000UL);
+  if (!ok) {
+    Serial.println("[weather] update failed");
+    return;
+  }
+  w.ts = millis() | 1;
+  lockData();
+  if (lat == gCfg.lat && lon == gCfg.lon && src == gCfg.weatherSrc) gWeather = w;
+  unlockData();
+}
+
 // ---------------------------------------------------------------- task
 
 static void fetchTask(void*) {
@@ -683,12 +861,15 @@ static void fetchTask(void*) {
       nextFetch = start + intervalSec(lastOk) * 1000UL;
     }
     processEnrichment();
+    processWeather();
     vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
 
 void fetcherBegin() {
   memset(&gFlights, 0, sizeof(gFlights));
+  memset(&gWeather, 0, sizeof(gWeather));
+  memset(&gDay, 0, sizeof(gDay));
   strlcpy(gFlights.status, "Waiting for first update", sizeof(gFlights.status));
   gFlights.lastOk = true;
   xTaskCreatePinnedToCore(fetchTask, "fetch", 12288, nullptr, 1, nullptr, 0);

@@ -23,3 +23,6 @@ Records 0001–0009 were written on 2026-12-20. They record decisions made while
 | [0008](0008-the-browser-writes-the-posix-time-zone-rule.md) | The browser writes the POSIX time-zone rule | accepted |
 | [0009](0009-screen-elements-are-bit-flags-migrated-by-a-version-key.md) | Screen elements are bit flags, migrated by a version key | accepted |
 | [0010](0010-automatic-screens-go-back-by-themselves.md) | Screens opened by the device go back by themselves | accepted |
+| [0011](0011-new-firmware-runs-on-trial.md) | New firmware runs on trial and goes back if it fails | accepted |
+| [0012](0012-weather-from-open-meteo-or-metar.md) | Weather comes from Open-Meteo or the nearest airport's METAR | accepted |
+| [0013](0013-each-radar-corner-shows-a-chosen-item.md) | Each radar corner shows a chosen item | accepted |

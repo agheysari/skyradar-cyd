@@ -255,7 +255,7 @@ static bool climbsOrSinks(const Aircraft& a) { return a.hasVrate && !a.onGround 
 // Up triangle = climbing, down triangle = descending, bar = level. 9x9 px around (cx, cy).
 // Nothing on the ground or without a vertical rate. The radar panel leaves out the bar.
 static void trendIcon(TFT_eSPI& g, int cx, int cy, const Aircraft& a, uint16_t col) {
-  if (!a.hasVrate || a.onGround || !inStrip(cy - 4, cy + 4)) return;
+  if (!gCfg.trendIcons || !a.hasVrate || a.onGround || !inStrip(cy - 4, cy + 4)) return;
   if (!climbsOrSinks(a)) g.fillRect(cx - 4, cy - 1, 9, 3, col);
   else if (a.vrateFpm > 0) triStrip(g, cx - 4, cy + 4, cx + 4, cy + 4, cx, cy - 4, col);
   else triStrip(g, cx - 4, cy - 4, cx + 4, cy - 4, cx, cy + 4, col);
@@ -343,6 +343,22 @@ static bool clockStr(char* b, size_t n) {
   return true;
 }
 
+// Day and month, e.g. "23 Dec"; empty until the clock is set.
+static const char* dateStr() {
+  static time_t last = 0;
+  static char cache[12] = "";
+  time_t now = time(nullptr);
+  if (now >= 1700000000 && now != last) {
+    last = now;
+    struct tm t;
+    localtime_r(&now, &t);
+    char mon[6];
+    strftime(mon, sizeof(mon), "%b", &t);
+    snprintf(cache, sizeof(cache), "%d %s", t.tm_mday, mon);
+  }
+  return cache;
+}
+
 static void fmtAlt(char* b, size_t n, const Aircraft& a, bool unit) {
   if (a.onGround) { strlcpy(b, "GND", n); return; }
   if (!a.hasAlt) { strlcpy(b, "---", n); return; }
@@ -415,8 +431,14 @@ static int overheadList(int* out, int maxN) {
   return n;
 }
 
-// back=true on the Details page: any tap returns to the radar.
-static void header(TFT_eSPI& g, const char* title, const char* extra, bool back = false) {
+static uint8_t mainView() {
+  return (gCfg.viewMask & (1 << gCfg.startView)) ? gCfg.startView : __builtin_ctz(gCfg.viewMask);
+}
+
+// back: draw a back arrow before the title. anyTap (Details): a tap anywhere
+// goes back, so say that instead of showing the screen dots.
+static const int BACK_W = 110;  // tap width of the arrow and title
+static void header(TFT_eSPI& g, const char* title, const char* extra, bool back = false, bool anyTap = false) {
   g.fillRect(0, 0, 320, 24, C_HEAD);
   if (sTheme->flat) g.drawFastHLine(0, 24, 320, C_RING);
   int tx = 6;
@@ -429,7 +451,7 @@ static void header(TFT_eSPI& g, const char* title, const char* extra, bool back 
   char clk[8];
   clockStr(clk, sizeof(clk));
   text(g, clk, 160, 4, C_TEXT, 2, TC_DATUM);
-  if (back) {
+  if (anyTap) {
     text(g, "tap to go back", 316, 8, C_DIM, 1, TR_DATUM);
     return;
   }
@@ -610,21 +632,240 @@ static void radarAircraft(TFT_eSPI& g) {
   g.drawPixel(RCX, RCY, C_TEXT);
 }
 
+// Is the sun down at the configured location? (within a quarter of an hour)
+static bool isDark() {
+  static uint32_t at = 0;
+  static bool dark = false;
+  time_t now = time(nullptr);
+  if (now < 1700000000 || (at && millis() - at < 60000)) return dark;
+  at = millis() | 1;
+  struct tm t;
+  gmtime_r(&now, &t);
+  float decl = -23.44f * DEG2RAD * cosf(6.28319f * (t.tm_yday + 10) / 365.25f);
+  float ha = ((t.tm_hour + t.tm_min / 60.0f - 12) * 15 + gCfg.lon) * DEG2RAD;
+  float la = gCfg.lat * DEG2RAD;
+  dark = sinf(la) * sinf(decl) + cosf(la) * cosf(decl) * cosf(ha) < -0.0145f;
+  return dark;
+}
+
+static void cloud(TFT_eSPI& g, int x, int y, uint16_t col, int grow = 0) {
+  g.fillCircle(x - 5, y + 1, 3 + grow, col);
+  g.fillCircle(x, y - 2, 4 + grow, col);
+  g.fillCircle(x + 5, y + 1, 3 + grow, col);
+  g.fillRect(x - 5, y, 11, 5 + grow, col);
+}
+
+// Weather symbol, 18x16 px around (x, y).
+static void weatherIcon(TFT_eSPI& g, int x, int y, uint8_t cond) {
+  if (!inStrip(y - 9, y + 9)) return;
+  auto sun = [&](int cx, int cy, int r) {
+    g.fillCircle(cx, cy, r, C_ACC);
+    for (int d = 0; d < 360; d += 45) {
+      float s = sinf(d * DEG2RAD), c = cosf(d * DEG2RAD);
+      g.drawLine(cx + lroundf((r + 2) * s), cy + lroundf((r + 2) * c), cx + lroundf((r + 4) * s),
+                 cy + lroundf((r + 4) * c), C_ACC);
+    }
+  };
+  auto moon = [&](int cx, int cy, int r, int side) {  // side: which way the crescent opens
+    g.fillCircle(cx, cy, r, C_ACC);
+    g.fillCircle(cx + side * (r / 2 + 1), cy - r / 3, r - 1, C_BG);
+  };
+  switch (cond) {
+    case WX_CLEAR:
+      if (isDark()) moon(x, y, 7, 1);
+      else sun(x, y, 4);
+      break;
+    case WX_PARTLY:
+      if (isDark()) moon(x + 5, y - 3, 5, -1);  // open towards the cloud, which hides that side
+      else sun(x + 3, y - 3, 3);
+      cloud(g, x - 1, y + 3, C_BG, 1);  // gap between the two
+      cloud(g, x - 1, y + 3, C_GRIDTXT);
+      break;
+    case WX_CLOUDY: cloud(g, x, y, C_GRIDTXT); break;
+    case WX_FOG:
+      for (int i = 0; i < 4; i++) g.fillRect(x - 8 + (i & 1) * 2, y - 6 + i * 4, 15, 2, C_GRIDTXT);
+      break;
+    case WX_RAIN:
+      cloud(g, x, y - 3, C_GRIDTXT);
+      for (int i = -1; i <= 1; i++) g.drawLine(x + i * 5 + 1, y + 4, x + i * 5 - 1, y + 8, C_ACC);
+      break;
+    case WX_SNOW:
+      cloud(g, x, y - 3, C_GRIDTXT);
+      for (int i = -1; i <= 1; i++) {
+        int sx = x + i * 5, sy = y + (i ? 5 : 7);
+        g.drawFastHLine(sx - 1, sy, 3, C_TEXT);
+        g.drawFastVLine(sx, sy - 1, 3, C_TEXT);
+      }
+      break;
+    default:
+      cloud(g, x, y - 3, C_GRIDTXT);
+      g.fillTriangle(x + 2, y + 1, x - 3, y + 5, x + 1, y + 5, C_ACC);
+      g.fillTriangle(x + 3, y + 4, x - 1, y + 4, x - 2, y + 8, C_ACC);
+      break;
+  }
+}
+
+// Today's sunrise and sunset at the configured location, local time (sunrise
+// equation, good to a minute or two). "--:--" when the sun doesn't rise or set.
+static void sunTimes(const char*& rise, const char*& set) {
+  static char r[6] = "--:--", s[6] = "--:--";
+  static uint32_t at = 0;
+  static float lat = NAN, lon = NAN;
+  rise = r;
+  set = s;
+  time_t now = time(nullptr);
+  if (now < 1700000000 || (at && millis() - at < 60000 && lat == gCfg.lat && lon == gCfg.lon)) return;
+  at = millis() | 1;
+  lat = gCfg.lat;
+  lon = gCfg.lon;
+  struct tm t;
+  localtime_r(&now, &t);
+  // days from 2000-01-01 to today's local date
+  int y = t.tm_year + 1899;  // last year
+  int n = (y - 1999) * 365 + (y / 4 - 499) - (y / 100 - 19) + (y / 400 - 4) + t.tm_yday;
+  const double R = 0.017453292519943295;
+  double js = n - lon / 360.0;
+  double M = fmod(357.5291 + 0.98560028 * js, 360.0) * R;
+  double L = M + (1.9148 * sin(M) + 0.02 * sin(2 * M) + 0.0003 * sin(3 * M) + 282.9372) * R;
+  double noon = js + 0.0053 * sin(M) - 0.0069 * sin(2 * L);
+  double sd = sin(L) * sin(23.4397 * R), cd = sqrt(1 - sd * sd);
+  double c = (sin(-0.833 * R) - sin(lat * R) * sd) / (cos(lat * R) * cd);
+  if (!(fabs(c) <= 1)) {
+    strlcpy(r, "--:--", sizeof(r));
+    strlcpy(s, "--:--", sizeof(s));
+    return;
+  }
+  double w = acos(c) / (2 * PI);
+  auto fmt = [](char* b, size_t bn, double d) {
+    time_t v = (time_t)((10957.5 + d) * 86400.0 + 30);
+    struct tm lt;
+    localtime_r(&v, &lt);
+    strftime(b, bn, "%H:%M", &lt);
+  };
+  fmt(r, sizeof(r), noon - w);
+  fmt(s, sizeof(s), noon + w);
+}
+
+// One corner of the radar screen. Rows are stacked from the screen edge
+// inwards, because the circle leaves the most room at the edge.
+static void radarCorner(TFT_eSPI& g, uint8_t item, bool right, bool top) {
+  const int X = right ? 238 : 2;
+  const uint8_t datum = right ? TR_DATUM : TL_DATUM;
+  int edge = top ? 2 : 240;
+  auto row = [&](int h) {  // top of the next row
+    int y = top ? edge : edge - h;
+    edge = top ? edge + h : y;
+    return y;
+  };
+  auto big = [&](const char* s) { text(g, s, X, row(16), C_GRIDTXT, 2, datum); };
+  auto small = [&](const char* s) { text(g, s, X, row(9), C_GRIDTXT, 1, datum); };
+  char b[24], s[16];
+
+  switch (item) {
+    case CI_CLOCK:
+      clockStr(b, sizeof(b));
+      if (top) big(b);
+      big(dateStr());
+      if (!top) big(b);
+      break;
+
+    case CI_WEATHER: {
+      const Weather& w = gWeather;
+      if (!w.ts || millis() - w.ts > WEATHER_MAX_AGE_MS) break;
+      if ((gCfg.radarShow & RS_WX_WIND) && !isnan(w.windKt)) {
+        if (w.windKt < 1) strlcpy(b, "Calm", sizeof(b));
+        else {
+          fmtSpd(s, sizeof(s), w.windKt, true);
+          snprintf(b, sizeof(b), "%s%s%s", isnan(w.windDir) ? "" : compass8(w.windDir), isnan(w.windDir) ? "" : " ", s);
+        }
+        small(b);
+      }
+      int y = row(16);
+      if (inStrip(y, y + 16)) {
+        bool f = gCfg.tempUnit == 1;
+        snprintf(b, sizeof(b), "%d", (int)lroundf(f ? w.tempC * 1.8f + 32 : w.tempC));
+        int tw = g.textWidth(b, 2), x = right ? X - tw - 13 : X;
+        text(g, b, x, y, C_GRIDTXT, 2);
+        g.drawCircle(x + tw + 2, y + 4, 1, C_GRIDTXT);  // degree sign: the font has none
+        text(g, f ? "F" : "C", x + tw + 5, y, C_GRIDTXT, 2);
+      }
+      weatherIcon(g, right ? X - 11 : X + 9, row(18) + 9, w.cond);
+      break;
+    }
+
+    case CI_SUN: {
+      const char *rise, *set;
+      sunTimes(rise, set);
+      const int x = right ? X - 44 : X;
+      auto line = [&](const char* tm, bool up) {
+        int y = row(16), ty = y + 7;
+        int tip = up ? ty - 3 : ty + 3, base = up ? ty + 3 : ty - 3;
+        if (inStrip(y, y + 16)) triStrip(g, x, base, x + 6, base, x + 3, tip, C_DIM);
+        text(g, tm, x + 9, y, C_GRIDTXT, 2);
+      };
+      line(top ? rise : set, top);
+      line(top ? set : rise, !top);
+      // half a sun on the horizon, in the muted colour: it is always on screen
+      int y = row(13) + 11, cx = right ? X - 9 : X + 9;
+      if (inStrip(y - 10, y + 1)) {
+        for (int d = -90; d <= 90; d += 45) {
+          float sn = sinf(d * DEG2RAD), cs = cosf(d * DEG2RAD);
+          g.drawLine(cx + lroundf(6 * sn), y - 1 - lroundf(6 * cs), cx + lroundf(8 * sn), y - 1 - lroundf(8 * cs), C_DIM);
+        }
+        for (int k = 0; k <= 4; k++) {
+          int hw = lroundf(sqrtf(18 - k * k));
+          g.drawFastHLine(cx - hw, y - 1 - k, 2 * hw + 1, C_DIM);
+        }
+        g.drawFastHLine(cx - 9, y, 19, C_DIM);
+      }
+      break;
+    }
+
+    case CI_CLOSEST:
+      small("closest today");
+      if (gDay.closest[0]) {
+        textFit(g, gDay.closest, X, row(16), 56, C_GRIDTXT, 2, datum);
+        fmtDist(b, sizeof(b), gDay.closestNm, true);
+        small(b);
+      } else big("--");
+      break;
+
+    case CI_SEEN:
+      small("seen today");
+      snprintf(b, sizeof(b), "%u", gDay.seen);
+      big(b);
+      break;
+
+    case CI_ALT_KEY: {
+      if (sTheme->mono) break;  // these themes don't colour by altitude
+      const int W = 64, x = right ? X - W + 1 : X;
+      int y = row(10);
+      if (!top) y += 1;
+      text(g, "0", x, y, C_GRIDTXT, 1);
+      text(g, gCfg.altUnit == AU_M ? "12 km" : "40k ft", x + W, y, C_GRIDTXT, 1, TR_DATUM);
+      y = row(8);
+      if (inStrip(y, y + 6))
+        for (int i = 0; i < W; i++) g.drawFastVLine(x + i, y, 6, hsv(25 + i * 275.0f / (W - 1), 1.0f, 1.0f));
+      break;
+    }
+
+    case CI_LOC_NAME: textFit(g, gCfg.locName, X, row(9), 80, C_GRIDTXT, 1, datum); break;
+
+    case CI_DATA_AGE:
+      if (gFlights.updatedMs) snprintf(b, sizeof(b), "%lus", (unsigned long)((millis() - gFlights.updatedMs) / 1000));
+      else strlcpy(b, "...", sizeof(b));
+      small(b);
+      break;
+  }
+}
+
 static void radarCorners(TFT_eSPI& g) {
-  const uint16_t m = gCfg.radarShow;
-  char b[24];
-  if (m & RS_CLOCK) {
-    clockStr(b, sizeof(b));
-    text(g, b, 2, 2, C_GRIDTXT, 2);
-  }
-  if (!gFlights.lastOk) {
-    text(g, "NO DATA", 238, 2, C_RED, 2, TR_DATUM);  // always shown: it's a fault
-  } else if (m & RS_DATA_AGE) {
-    if (gFlights.updatedMs) snprintf(b, sizeof(b), "%lus", (unsigned long)((millis() - gFlights.updatedMs) / 1000));
-    else strlcpy(b, "...", sizeof(b));
-    text(g, b, 238, 4, C_DIM, 1, TR_DATUM);
-  }
-  if (m & RS_LOC_NAME) textFit(g, gCfg.locName, 2, 230, 80, C_DIM, 1);
+  const uint8_t* c = gCfg.corner;
+  radarCorner(g, c[CORNER_TL], false, true);
+  if (gFlights.lastOk) radarCorner(g, c[CORNER_TR], true, true);
+  else text(g, "NO DATA", 238, 2, C_RED, 2, TR_DATUM);  // always shown: it's a fault
+  radarCorner(g, c[CORNER_BL], false, false);
+  radarCorner(g, c[CORNER_BR], true, false);
 }
 
 static void radarPanel(TFT_eSPI& g) {
@@ -662,8 +903,8 @@ static void radarPanel(TFT_eSPI& g) {
     if (row(16)) textFit(g, callsignOf(a), X + 4, y, W - 6, C_TEXT, 2);
     y += 17;
     if (m & RS_P_TYPE) {
-      if (row(8)) textFit(g, icaoTypeOf(a, e), X + 4, y, W - 6, C_DIM, 1);
-      y += 10;
+      if (row(16)) textFit(g, icaoTypeOf(a, e), X + 4, y, W - 6, C_DIM, 2);
+      y += 17;
     }
     if (m & RS_P_REG) {
       if (row(8)) textFit(g, regOf(a, e), X + 4, y, W - 6, C_DIM, 1);
@@ -680,7 +921,7 @@ static void radarPanel(TFT_eSPI& g) {
     if (m & RS_P_ALT) {
       if (row(16)) {
         fmtAlt(b, sizeof(b), a, true);
-        bool icon = climbsOrSinks(a);
+        bool icon = gCfg.trendIcons && climbsOrSinks(a);
         textFit(g, b, X + 4, y, icon ? W - 20 : W - 6, altColor(a), 2);
         if (icon) trendIcon(g, X + W - 9, y + 7, a, altColor(a));
       }
@@ -914,7 +1155,7 @@ static void renderOverhead(TFT_eSPI& g) {
   char b[48], b2[32];
   g.fillRect(0, 0, 320, 240, C_BG);
   if (n) snprintf(b2, sizeof(b2), "%d/%d", (sOverIdx % n) + 1, n);
-  header(g, "OVERHEAD", n > 1 ? b2 : nullptr);
+  header(g, "OVERHEAD", n > 1 ? b2 : nullptr, mainView() != VIEW_OVERHEAD);
 
   if (!n) {
     ftext(g, "Clear skies", 160, 62, C_TEXT, &FreeSansBold18pt7b, TC_DATUM);
@@ -931,9 +1172,20 @@ static void renderOverhead(TFT_eSPI& g) {
       text(g, b, 160, 154, C_TEXT, 4, TC_DATUM);
       char tn[32];
       typeNameOf(a, e, tn, sizeof(tn));
-      fmtAlt(b2, sizeof(b2), a, true);
-      snprintf(b, sizeof(b), "%s  -  %s", tn, b2);
-      textFit(g, b, 160, 186, 310, C_DIM, 2, TC_DATUM);
+      textFit(g, tn, 160, 184, 310, C_DIM, 2, TC_DATUM);
+      // altitude, speed and heading; a value the feed doesn't have is left out
+      char l[64] = "";
+      auto add = [&](const char* part) {
+        if (*l) strlcat(l, "  -  ", sizeof(l));
+        strlcat(l, part, sizeof(l));
+      };
+      if (a.hasAlt) { fmtAlt(b2, sizeof(b2), a, true); add(b2); }
+      if (!isnan(a.gsKt)) { fmtSpd(b2, sizeof(b2), a.gsKt, true); add(b2); }
+      if (!isnan(a.track)) {
+        snprintf(b2, sizeof(b2), "heading %03d %s", (int)lroundf(a.track) % 360, compass8(a.track));
+        add(b2);
+      }
+      textFit(g, l, 160, 202, 310, C_DIM, 2, TC_DATUM);
       break;
     }
     if (!gFlights.lastOk) textFit(g, gFlights.status, 160, 222, 310, C_RED, 2, TC_DATUM);
@@ -944,7 +1196,7 @@ static void renderOverhead(TFT_eSPI& g) {
 
 static void renderDetail(TFT_eSPI& g) {
   g.fillRect(0, 0, 320, 240, C_BG);
-  header(g, "DETAILS", nullptr, true);
+  header(g, "DETAILS", nullptr, true, true);
   int i = findHex(sSelHex);
   if (i < 0) {
     ftext(g, "Out of range", 160, 80, C_TEXT, &FreeSansBold18pt7b, TC_DATUM);
@@ -961,7 +1213,11 @@ static void renderDetail(TFT_eSPI& g) {
 }
 
 static void tapOverhead(int x, int y) {
-  if (y < 28) { uiNextView(); return; }
+  if (y < 28) {
+    if (x < BACK_W && mainView() != VIEW_OVERHEAD) uiResetView();  // back arrow
+    else uiNextView();
+    return;
+  }
   sAutoSince = millis();  // someone is looking: restart a timed stay
   int list[OVER_MAX];
   int n = overheadList(list, OVER_MAX);
@@ -1182,7 +1438,7 @@ static void setView(uint8_t v) {
 }
 
 void uiResetView() {
-  setView((gCfg.viewMask & (1 << gCfg.startView)) ? gCfg.startView : __builtin_ctz(gCfg.viewMask));
+  setView(mainView());
   sAutoSwitched = false;
 }
 

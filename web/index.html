@@ -161,6 +161,7 @@ output{color:var(--txt);font-weight:600}
 
 <section>
   <h2>On screen</h2>
+  <label class="chk"><input id="trendIcons" type="checkbox">Climb, descend and cruise icons next to the altitude</label>
   <p class="hint">Tap a group to open it.</p>
   <details class="grp"><summary>Radar &ndash; scope <span class="cnt"></span></summary>
     <label class="chk"><input id="sweep" type="checkbox">Animated sweep</label>
@@ -172,9 +173,6 @@ output{color:var(--txt);font-weight:600}
     <label class="chk"><input id="vectors" type="checkbox">1-minute heading vectors</label>
     <label class="chk"><input type="checkbox" class="rs" value="0">Ring distances</label>
     <label class="chk"><input type="checkbox" class="rs" value="1">N / E / S / W</label>
-    <label class="chk"><input type="checkbox" class="rs" value="2">Clock</label>
-    <label class="chk"><input type="checkbox" class="rs" value="3">Data age</label>
-    <label class="chk"><input type="checkbox" class="rs" value="4">Location name</label>
   </details>
   <details class="grp"><summary>Radar &ndash; side panel <span class="cnt"></span></summary>
     <label class="chk"><input type="checkbox" class="rs" value="5">Aircraft count</label>
@@ -185,6 +183,22 @@ output{color:var(--txt);font-weight:600}
     <label class="chk"><input type="checkbox" class="rs" value="9">Speed</label>
     <label class="chk"><input type="checkbox" class="rs" value="10">Distance &amp; direction</label>
     <label class="chk"><input type="checkbox" class="rs" value="11">Route</label>
+  </details>
+  <details class="grp" data-sum="sumCorners"><summary>Radar &ndash; corners <span class="cnt"></span></summary>
+    <p class="hint">Choose what each corner of the radar shows.</p>
+    <div class="row"><div><label>Top left</label><select id="cornerTL" class="cor"></select></div>
+      <div><label>Top right</label><select id="cornerTR" class="cor"></select></div></div>
+    <div class="row"><div><label>Bottom left</label><select id="cornerBL" class="cor"></select></div>
+      <div><label>Bottom right</label><select id="cornerBR" class="cor"></select></div></div>
+    <p class="hint">"Today" counts start again at midnight and after a restart. The altitude key is empty in single-colour themes. If the flight feed fails, NO DATA takes the top right corner.</p>
+  </details>
+  <details class="grp" data-sum="sumWx"><summary>Radar &ndash; weather <span class="cnt"></span></summary>
+    <p class="hint" id="wxOff">To show the weather, choose it for one of the corners above.</p>
+    <label class="chk"><input type="checkbox" class="rs" value="14">Wind line</label>
+    <div class="row"><div><label>Source</label><select id="weatherSrc"><option value="0">Open-Meteo</option><option value="1">Nearest airport</option></select></div>
+      <div><label>Temperature</label><select id="tempUnit"><option value="0">&deg;C</option><option value="1">&deg;F</option></select></div></div>
+    <p class="hint" id="wxNow"></p>
+    <p class="hint">For the location set above, updated every 15 minutes. <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> is a forecast model for that exact spot. Nearest airport is the latest measured report (METAR) from aviationweather.gov. Both are free and need no key.</p>
   </details>
   <details class="grp"><summary>Overhead <span class="cnt"></span></summary>
     <label class="chk"><input type="checkbox" class="os" value="0">Airline</label>
@@ -279,6 +293,7 @@ output{color:var(--txt);font-weight:600}
   <label style="margin-top:14px">Firmware update (.bin from <code>.pio/build/cyd/firmware.bin</code>)</label>
   <div class="row upl"><input id="fw" type="file" accept=".bin"><button onclick="upload()">Upload</button></div>
   <progress id="fwp" value="0" max="100" hidden></progress>
+  <p class="hint" id="upd" hidden></p>
   <p class="hint" id="sys"></p>
 </section>
 
@@ -322,8 +337,8 @@ function posixTz(tz){
 let ZONES=[];
 try{ZONES=Intl.supportedValuesOf('timeZone')}catch(e){}
 if(!ZONES.includes('UTC'))ZONES.unshift('UTC');
-const BOOLS=['onlineLookup','autoOverhead','hideGround','sweep','labels','altLabels','trails','vectors','nightDim','nightTheme','flip','invert','ledAlert','chime','quietHours'];
-const NUMS=['theme','lat','lon','provider','refreshSec','distUnit','altUnit','spdUnit','rangeIdx','overheadRadius','startView','cycleSec','detailGoneSec',
+const BOOLS=['onlineLookup','autoOverhead','hideGround','sweep','labels','altLabels','trails','vectors','trendIcons','nightDim','nightTheme','flip','invert','ledAlert','chime','quietHours'];
+const NUMS=['theme','lat','lon','provider','refreshSec','distUnit','altUnit','spdUnit','tempUnit','weatherSrc','cornerTL','cornerTR','cornerBL','cornerBR','rangeIdx','overheadRadius','startView','cycleSec','detailGoneSec',
 'brightness','nightFrom','nightTo','nightBrightness','chimeVolume','quietFrom','quietTo','calX0','calX1','calY0','calY1'];
 const ALTS=['overheadMaxAltFt','minAltFt','maxAltFt'];
 const STRS=['locName','customUrl','apiHeader','osClientId','hostname','tz','tzName'];
@@ -373,8 +388,14 @@ function pickTheme(i){$('theme').value=i;themeUI()}
 function themeUI(){document.querySelectorAll('.th').forEach(b=>b.classList.toggle('on',b.dataset.i==$('theme').value));grpCount()}
 const sumTheme=()=>(THEMES[+$('theme').value]||THEMES[0]).n;
 const sumBright=()=>$('brightness').value+($('nightDim').checked||$('nightTheme').checked?' · night '+$('nightFrom').value+'–'+$('nightTo').value:'');
+// same order as CornerItem in settings.h
+const CORNERS=['Nothing','Clock, date','Weather','Sunrise/sunset','Closest today','Seen today','Altitude key','Location','Data age'];
+document.querySelectorAll('.cor').forEach(s=>s.innerHTML=CORNERS.map((n,i)=>`<option value="${i}">${n}</option>`).join(''));
+const corners=()=>[...document.querySelectorAll('.cor')].map(s=>+s.value);
+const sumCorners=()=>corners().filter(v=>v).length+' of 4 used';
+const sumWx=()=>{const on=corners().includes(2);$('wxOff').hidden=on;return on?$('weatherSrc').selectedOptions[0].text:'Not shown'};
 const sumChime=()=>$('chime').checked?'On · '+$('chimeVolume').value+'%'+($('quietHours').checked?' · quiet '+$('quietFrom').value+'–'+$('quietTo').value:''):'Off';
-const SUMS={sumTheme,sumBright,sumChime};
+const SUMS={sumTheme,sumBright,sumChime,sumCorners,sumWx};
 function grpCount(){document.querySelectorAll('details.grp').forEach(d=>{let s='';
   if(d.dataset.sum)s=SUMS[d.dataset.sum]();
   else{const b=[...d.querySelectorAll('input[type=checkbox]')];if(b.length)s=b.filter(x=>x.checked).length+' of '+b.length+' on'}
@@ -486,11 +507,16 @@ function upload(){
 }
 
 const fmtAge=s=>s<0?'never':s<60?s+'s ago':Math.round(s/60)+'m ago';
+const UPD={checking:'New version installed. Checking that it works (about a minute) - keep the device powered.',
+  failed:'The last update did not start properly, so the device went back to this version.'};
 async function poll(){
   try{const s=await api('/api/status');
     $('dot').className='dot '+(s.ok?'ok':'bad');
     $('st').innerHTML=`<b>${s.total}</b> aircraft &middot; ${s.provider} &middot; ${fmtAge(s.age)}`+(s.ok?'':` &middot; <span style="color:var(--bad)">${s.status}</span>`);
     $('view').textContent=s.view;
+    const w=s.weather,sp=[1,1.852,1.150779];
+    $('wxNow').textContent=w?`Now: ${Math.round(cfg.tempUnit?w.tempC*1.8+32:w.tempC)} °${cfg.tempUnit?'F':'C'}, ${w.cond}`+(w.windKt==null?'':`, wind ${w.windDir==null?'':C8[Math.round(w.windDir/45)%8]+' '}${Math.round(w.windKt*sp[units.s||0])} ${SU[units.s||0]}`)+` (${w.from}, ${fmtAge(w.age)})`:'';
+    $('upd').hidden=!UPD[s.update];$('upd').textContent=UPD[s.update]||'';$('upd').style.color=s.update==='failed'?'var(--bad)':'';
     $('sys').textContent=`Firmware ${s.fw} · ${s.ip} · ${s.ssid} (${s.rssi} dBm) · up ${Math.floor(s.uptime/3600)}h${Math.floor(s.uptime/60)%60}m · heap ${Math.round(s.heap/1024)} KB (min ${Math.round(s.minHeap/1024)} KB)`+(s.time?` · device time ${s.time}`:'');
   }catch(e){$('dot').className='dot bad';$('st').textContent='device offline?'}
 }

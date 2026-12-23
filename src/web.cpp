@@ -4,6 +4,7 @@
 #include "fetcher.h"
 #include "ui.h"
 #include "sound.h"
+#include "rollback.h"
 #include "web_page.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -75,6 +76,7 @@ static void handleStatus() {
   if (!authed()) return;
   JsonDocument doc;
   doc["fw"] = FW_VERSION;
+  doc["update"] = rollbackState();
   doc["ip"] = WiFi.localIP().toString();
   doc["host"] = String(gCfg.hostname) + ".local";
   doc["ssid"] = WiFi.SSID();
@@ -105,6 +107,20 @@ static void handleStatus() {
   doc["radiusNm"] = gFlights.radiusNm;
   doc["okCount"] = gFlights.okCount;
   doc["errCount"] = gFlights.errCount;
+  doc["seenToday"] = gDay.seen;
+  if (gDay.closest[0]) {
+    doc["closestToday"] = gDay.closest;
+    doc["closestNm"] = gDay.closestNm;
+  }
+  if (cornerShows(gCfg, CI_WEATHER) && gWeather.ts) {
+    JsonObject w = doc["weather"].to<JsonObject>();
+    w["cond"] = weatherCondName(gWeather.cond);
+    w["tempC"] = gWeather.tempC;
+    w["windKt"] = gWeather.windKt;
+    w["windDir"] = gWeather.windDir;
+    w["from"] = gWeather.from;
+    w["age"] = (millis() - gWeather.ts) / 1000;
+  }
   unlockData();
   sendJson(doc);
 }
@@ -184,6 +200,8 @@ static void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
     Serial.printf("[ota] %s\n", up.filename.c_str());
+    sUpdateOk = false;
+    if (rollbackOnTrial()) return;  // the upload would overwrite the version to go back to
     fetcherPause(true);  // HTTPS requests during the upload crash the device
     sUpdateOk = Update.begin(UPDATE_SIZE_UNKNOWN);
     if (sUpdateOk) uiMessage("Updating", "Receiving firmware...", nullptr, "Do not power off");
@@ -205,6 +223,10 @@ static void handleUpdateDone() {
     gPendingAction = ACT_REBOOT;
   } else {
     fetcherPause(false);
+    if (rollbackOnTrial()) {
+      server.send(409, "application/json", "{\"ok\":false,\"error\":\"Still checking the last update - try again in a minute\"}");
+      return;
+    }
     server.send(500, "application/json", String("{\"ok\":false,\"error\":\"") + Update.errorString() + "\"}");
   }
 }
