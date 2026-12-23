@@ -21,7 +21,8 @@ PLATFORMIO_WORKSPACE_DIR="<short folder without spaces>" python -m platformio ru
 
 - Run it in the background: a full build takes a few minutes.
 - Success shows `Hash of data verified` and `[SUCCESS]`.
-- If COM4 is missing, the cable may be power-only or the CH340 driver is missing. Ask the owner; don't guess another port.
+- If COM4 is missing and the device answers at `http://skyradar.local`, upload over Wi-Fi instead (see `CLAUDE.md`). `{"ok":true}` means it was accepted; `fw` in `/api/status` must then show the new version.
+- If COM4 is missing and there is no Wi-Fi either, the cable may be power-only or the CH340 driver is missing. Ask the owner; don't guess another port.
 - A build-only check: drop `-t upload --upload-port COM4`.
 
 ## 3. Check on the device

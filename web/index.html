@@ -136,7 +136,10 @@ output{color:var(--txt);font-weight:600}
     <div><label>Overhead radius (<span class="du"></span>)</label><input id="overheadRadius" type="number" step="0.1" min="0.2" max="50"></div>
     <div><label>Overhead ceiling (<span class="au"></span>, 0 = any)</label><input id="overheadMaxAltFt" class="alt" type="number" min="0"></div>
   </div>
-  <label class="chk"><input id="autoOverhead" type="checkbox">Switch to Overhead view when a plane comes overhead</label>
+  <label class="chk"><input id="autoOverhead" type="checkbox" onchange="holdUI()">Switch to Overhead view when a plane comes overhead</label>
+  <div class="row"><div><label>Stay on Overhead</label><select id="holdMode" onchange="holdUI()"><option value="0">Until it leaves</option><option value="1">Set time (s):</option></select></div>
+    <div><label>&nbsp;</label><input id="overheadHoldSec" type="number" min="1" max="3600" aria-label="Seconds to stay on Overhead"></div></div>
+  <label>If the flight on the Details page is gone, go back to the start-up view after (s, 0 = stay)</label><input id="detailGoneSec" type="number" min="0" max="3600">
   <label>Auto-cycle views every (s, 0 = off)</label><input id="cycleSec" type="number" min="0" max="3600">
   <p class="hint">Auto-cycling pauses for 30 s after you touch the screen.</p>
 </section>
@@ -320,7 +323,7 @@ let ZONES=[];
 try{ZONES=Intl.supportedValuesOf('timeZone')}catch(e){}
 if(!ZONES.includes('UTC'))ZONES.unshift('UTC');
 const BOOLS=['onlineLookup','autoOverhead','hideGround','sweep','labels','altLabels','trails','vectors','nightDim','nightTheme','flip','invert','ledAlert','chime','quietHours'];
-const NUMS=['theme','lat','lon','provider','refreshSec','distUnit','altUnit','spdUnit','rangeIdx','overheadRadius','startView','cycleSec',
+const NUMS=['theme','lat','lon','provider','refreshSec','distUnit','altUnit','spdUnit','rangeIdx','overheadRadius','startView','cycleSec','detailGoneSec',
 'brightness','nightFrom','nightTo','nightBrightness','chimeVolume','quietFrom','quietTo','calX0','calX1','calY0','calY1'];
 const ALTS=['overheadMaxAltFt','minAltFt','maxAltFt'];
 const STRS=['locName','customUrl','apiHeader','osClientId','hostname','tz','tzName'];
@@ -378,6 +381,7 @@ function grpCount(){document.querySelectorAll('details.grp').forEach(d=>{let s='
   d.querySelector('.cnt').textContent=s})}
 buildThemes();
 ['change','input'].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest('details.grp'))grpCount()}));
+function holdUI(){const a=$("autoOverhead").checked,m=$("holdMode").value==="1";$("holdMode").disabled=!a;$("overheadHoldSec").disabled=!a||!m;if(m&&!(+$("overheadHoldSec").value>0))$("overheadHoldSec").value=30}
 function sweepUI(){const m=$("sweepMode").value==="1";$("sweepSec").disabled=!m;if(m&&!(+$("sweepSec").value>0))$("sweepSec").value=4}
 function fill(c){
   cfg=c;
@@ -397,6 +401,7 @@ function fill(c){
   $('apiKeyHint').innerHTML=c.apiKeySet?'<a href="#" onclick="clearSecret(\'apiKey\');return false">Remove saved key</a>':'Only needed if your provider requires one. Sent as an HTTP header, or use {key} in a custom URL.';
   unitsUI(); $('rangeIdx').value=c.rangeIdx; provUI(); buildTz(c.tzName,c.tz); mapUI(); themeUI();
   $("sweepMode").value=c.sweepSec?"1":"0";$("sweepSec").value=c.sweepSec||"";sweepUI();
+  $("holdMode").value=c.overheadHoldSec?"1":"0";$("overheadHoldSec").value=c.overheadHoldSec||"";holdUI();
 }
 function unitsUI(){
   const d=+$('distUnit').value,a=+$('altUnit').value;
@@ -450,6 +455,7 @@ function gather(){
   o.dtShow=[...document.querySelectorAll('.ds')].reduce((m,e)=>e.checked?m|(1<<e.value):m,0);
   if(!o.viewMask){toast('Enable at least one view');return null}
   ['apiKey','osClientSecret','webPass'].forEach(k=>{const v=$(k).value;if(v)o[k]=v});
+  o.overheadHoldSec=$("holdMode").value==="1"?Math.max(1,+$("overheadHoldSec").value||30):0;
   o.sweepSec=$("sweepMode").value==="1"?Math.max(1,+$("sweepSec").value||4):0;
   return o;
 }

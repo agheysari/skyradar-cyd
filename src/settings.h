@@ -33,6 +33,8 @@ struct Settings {
   uint8_t startView;
   uint16_t cycleSec;        // auto-cycle views, 0 = off
   bool autoOverhead;        // jump to Overhead view when something is overhead
+  uint16_t overheadHoldSec; // how long that jump lasts, 0 = until the plane leaves
+  uint16_t detailGoneSec;   // Details with its aircraft gone: back to the start-up view after this, 0 = stay
   // Filters
   int32_t minAltFt, maxAltFt;  // maxAlt 0 = none
   bool hideGround;

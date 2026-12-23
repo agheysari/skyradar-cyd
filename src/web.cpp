@@ -184,6 +184,7 @@ static void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
     Serial.printf("[ota] %s\n", up.filename.c_str());
+    fetcherPause(true);  // HTTPS requests during the upload crash the device
     sUpdateOk = Update.begin(UPDATE_SIZE_UNKNOWN);
     if (sUpdateOk) uiMessage("Updating", "Receiving firmware...", nullptr, "Do not power off");
   } else if (up.status == UPLOAD_FILE_WRITE) {
@@ -193,6 +194,7 @@ static void handleUpdateUpload() {
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
     sUpdateOk = false;
+    fetcherPause(false);
   }
 }
 
@@ -202,6 +204,7 @@ static void handleUpdateDone() {
     server.send(200, "application/json", "{\"ok\":true}");
     gPendingAction = ACT_REBOOT;
   } else {
+    fetcherPause(false);
     server.send(500, "application/json", String("{\"ok\":false,\"error\":\"") + Update.errorString() + "\"}");
   }
 }

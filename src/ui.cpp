@@ -182,11 +182,15 @@ static uint8_t sView = VIEW_RADAR;
 static bool sDetail = false;          // Details page for the selected aircraft
 static char sSelHex[7] = "";
 static uint8_t sOverIdx = 0;
-static uint32_t sLastTouchMs = 0, sLastCycleMs = 0, sOverheadLastSeen = 0;
-static bool sAutoSwitched = false;
+static char sOverHex[7] = "";         // aircraft kept on the Overhead card; empty = the nearest
+static uint32_t sLastTouchMs = 0, sLastCycleMs = 0;
+static bool sAutoSwitched = false;    // Overhead was opened by an arrival, not by the user
+static uint32_t sAutoSince = 0;       // start of the current stay after an automatic switch
+static uint32_t sGoneSince = 0;       // Details: when its aircraft went missing, 0 = still there
 static uint8_t sPrevView = VIEW_RADAR;
 static int sPrevOverheadCount = 0;
-static char sPrevOverHex[4][7];
+static const int OVER_MAX = 12;       // aircraft handled as overhead at once
+static char sPrevOverHex[OVER_MAX][7];
 static uint32_t sOverlayUntil = 0;
 static uint32_t sLastFrame = 0;
 static uint8_t sCurBrightness = 0;
@@ -226,6 +230,8 @@ static uint16_t altColor(const Aircraft& a) {
   return hsv(25 + t * 275, 1.0f, 1.0f);
 }
 
+static const int LEVEL_FPM = 300;  // vertical rates up to this count as level flight
+
 static uint16_t dimColor(uint16_t c) { return (c >> 1) & 0x7BEF; }
 
 // Filled triangle that only visits the rows of the strip being drawn.
@@ -242,6 +248,17 @@ static void triStrip(TFT_eSPI& g, int x0, int y0, int x1, int y1, int x2, int y2
     if (xa > xb) std::swap(xa, xb);
     g.drawFastHLine(xa, y, xb - xa + 1, col);
   }
+}
+
+static bool climbsOrSinks(const Aircraft& a) { return a.hasVrate && !a.onGround && abs(a.vrateFpm) > LEVEL_FPM; }
+
+// Up triangle = climbing, down triangle = descending, bar = level. 9x9 px around (cx, cy).
+// Nothing on the ground or without a vertical rate. The radar panel leaves out the bar.
+static void trendIcon(TFT_eSPI& g, int cx, int cy, const Aircraft& a, uint16_t col) {
+  if (!a.hasVrate || a.onGround || !inStrip(cy - 4, cy + 4)) return;
+  if (!climbsOrSinks(a)) g.fillRect(cx - 4, cy - 1, 9, 3, col);
+  else if (a.vrateFpm > 0) triStrip(g, cx - 4, cy + 4, cx + 4, cy + 4, cx, cy - 4, col);
+  else triStrip(g, cx - 4, cy - 4, cx + 4, cy - 4, cx, cy + 4, col);
 }
 
 // Circle outline that only visits the rows of the strip being drawn
@@ -580,7 +597,7 @@ static void radarAircraft(TFT_eSPI& g) {
         else if (c.altUnit == AU_M) snprintf(b, sizeof(b), "%.1fk", a.altFt * 0.0003048f);
         else snprintf(b, sizeof(b), "%03ld", (long)((a.altFt + 50) / 100));
         size_t l = strlen(b);
-        if (l && a.hasVrate && abs(a.vrateFpm) > 300 && l + 1 < sizeof(b)) {
+        if (l && a.hasVrate && abs(a.vrateFpm) > LEVEL_FPM && l + 1 < sizeof(b)) {
           b[l] = a.vrateFpm > 0 ? '\x18' : '\x19';  // up / down arrow glyphs
           b[l + 1] = 0;
         }
@@ -663,7 +680,9 @@ static void radarPanel(TFT_eSPI& g) {
     if (m & RS_P_ALT) {
       if (row(16)) {
         fmtAlt(b, sizeof(b), a, true);
-        textFit(g, b, X + 4, y, W - 6, altColor(a), 2);
+        bool icon = climbsOrSinks(a);
+        textFit(g, b, X + 4, y, icon ? W - 20 : W - 6, altColor(a), 2);
+        if (icon) trendIcon(g, X + W - 9, y + 7, a, altColor(a));
       }
       y += 17;
     }
@@ -857,6 +876,7 @@ static void drawCard(TFT_eSPI& g, const Aircraft& a, bool detail) {
       strlcpy(s, a.onGround ? "" : altUnitStr(gCfg.altUnit), sizeof(s));
     }
     tile(g, x, ty, w, th, "ALTITUDE", v, s, altColor(a));
+    trendIcon(g, x + w / 2, ty + (th * 3 / 2 - 6) / 2, a, altColor(a));  // midway between the number and the line below
     x += w + 4;
   }
   if (m & OS_T_SPEED) {
@@ -879,9 +899,18 @@ static void drawCard(TFT_eSPI& g, const Aircraft& a, bool detail) {
   }
 }
 
+static void renderView(TFT_eSPI& g, uint8_t v);
+
 static void renderOverhead(TFT_eSPI& g) {
-  int list[12];
-  int n = overheadList(list, 12);
+  int list[OVER_MAX];
+  int n = overheadList(list, OVER_MAX);
+  if (!n && sAutoSwitched) {
+    // the plane left since autoLogic() ran: draw the screen we are about to
+    // go back to, so "Clear skies" doesn't flash up
+    renderView(g, sPrevView);
+    sLastFrame = 0;
+    return;
+  }
   char b[48], b2[32];
   g.fillRect(0, 0, 320, 240, C_BG);
   if (n) snprintf(b2, sizeof(b2), "%d/%d", (sOverIdx % n) + 1, n);
@@ -920,6 +949,12 @@ static void renderDetail(TFT_eSPI& g) {
   if (i < 0) {
     ftext(g, "Out of range", 160, 80, C_TEXT, &FreeSansBold18pt7b, TC_DATUM);
     text(g, "The selected aircraft is no longer in the feed.", 160, 130, C_DIM, 2, TC_DATUM);
+    if (gCfg.detailGoneSec && sGoneSince) {
+      uint32_t gone = (millis() - sGoneSince) / 1000;
+      char b[40];
+      snprintf(b, sizeof(b), "Going back in %u s", (unsigned)(gone < gCfg.detailGoneSec ? gCfg.detailGoneSec - gone : 0));
+      text(g, b, 160, 154, C_DIM, 2, TC_DATUM);
+    }
     return;
   }
   drawCard(g, gFlights.ac[i], true);
@@ -927,9 +962,13 @@ static void renderDetail(TFT_eSPI& g) {
 
 static void tapOverhead(int x, int y) {
   if (y < 28) { uiNextView(); return; }
-  int list[12];
-  int n = overheadList(list, 12);
-  if (n > 1) sOverIdx = x < 160 ? (sOverIdx + n - 1) % n : (sOverIdx + 1) % n;
+  sAutoSince = millis();  // someone is looking: restart a timed stay
+  int list[OVER_MAX];
+  int n = overheadList(list, OVER_MAX);
+  if (n > 1) {
+    sOverIdx = x < 160 ? (sOverIdx + n - 1) % n : (sOverIdx + 1) % n;
+    strlcpy(sOverHex, gFlights.ac[list[sOverIdx]].hex, sizeof(sOverHex));
+  }
 }
 
 // =====================================================================
@@ -964,7 +1003,7 @@ static void renderList(TFT_eSPI& g) {
     text(g, icaoTypeOf(a, e), 82, y + 2, C_DIM, 2);
     fmtAlt(b, sizeof(b), a, false);
     text(g, b, 186, y + 2, altColor(a), 2, TR_DATUM);
-    if (a.hasVrate && abs(a.vrateFpm) > 300) {
+    if (a.hasVrate && abs(a.vrateFpm) > LEVEL_FPM) {
       int ax = 192, ay = y + 9;
       if (a.vrateFpm > 0) g.fillTriangle(ax, ay + 3, ax + 6, ay + 3, ax + 3, ay - 3, altColor(a));
       else g.fillTriangle(ax, ay - 3, ax + 6, ay - 3, ax + 3, ay + 3, altColor(a));
@@ -1031,6 +1070,15 @@ static void renderInfo(TFT_eSPI& g) {
   infoLine(g, 199, "Uptime", b);
   snprintf(b, sizeof(b), "%s %s", FW_NAME, FW_VERSION);
   infoLine(g, 218, "Firmware", b);
+}
+
+static void renderView(TFT_eSPI& g, uint8_t v) {
+  switch (v) {
+    case VIEW_RADAR: renderRadar(g); break;
+    case VIEW_OVERHEAD: renderOverhead(g); break;
+    case VIEW_LIST: renderList(g); break;
+    default: renderInfo(g); break;
+  }
 }
 
 // =====================================================================
@@ -1125,23 +1173,23 @@ void uiShowAddress(uint32_t ms) {
   sOverlayUntil = millis() + ms;
 }
 
-void uiResetView() {
-  sView = (gCfg.viewMask & (1 << gCfg.startView)) ? gCfg.startView : __builtin_ctz(gCfg.viewMask);
-  sAutoSwitched = false;
+static void setView(uint8_t v) {
+  sDetail = false;
+  sView = v;
+  sOverIdx = 0;
+  sOverHex[0] = 0;
   sLastCycleMs = millis();
+}
+
+void uiResetView() {
+  setView((gCfg.viewMask & (1 << gCfg.startView)) ? gCfg.startView : __builtin_ctz(gCfg.viewMask));
+  sAutoSwitched = false;
 }
 
 uint32_t uiFrameUs() { return sFrameUs; }
 uint32_t uiPushUs() { return sPushUs; }
 
 uint8_t uiCurrentView() { return sDetail ? VIEW_COUNT : sView; }
-
-static void setView(uint8_t v) {
-  sDetail = false;
-  sView = v;
-  sOverIdx = 0;
-  sLastCycleMs = millis();
-}
 
 void uiNextView() {
   if (sDetail) {  // leaving Details returns to the radar
@@ -1185,34 +1233,61 @@ static void setLed(bool r, bool g, bool b) {
 // Called with lockData() held.
 static void autoLogic() {
   uint32_t now = millis();
-  int list[4];
-  int n = overheadList(list, 4);
+  int list[OVER_MAX];
+  int n = overheadList(list, OVER_MAX);
 
-  // jump to the Overhead view when a plane arrives, go back once it has gone
-  if (gCfg.autoOverhead && (gCfg.viewMask & (1 << VIEW_OVERHEAD))) {
-    if (n > 0) {
-      sOverheadLastSeen = now;
-      if (sPrevOverheadCount == 0 && sView != VIEW_OVERHEAD && !sDetail && now - sLastTouchMs > 10000) {
-        sPrevView = sView;
-        setView(VIEW_OVERHEAD);
-        sAutoSwitched = true;
-      }
-    } else if (sAutoSwitched && now - sOverheadLastSeen > 8000) {
-      setView(sPrevView);
-      sAutoSwitched = false;
+  // nearest plane that wasn't overhead before, -1 = none
+  int arrival = -1;
+  for (int i = 0; i < n && arrival < 0; i++) {
+    bool known = false;
+    for (int j = 0; j < OVER_MAX; j++)
+      if (!strcmp(sPrevOverHex[j], gFlights.ac[list[i]].hex)) known = true;
+    if (!known) arrival = i;
+  }
+
+  // Jump to the Overhead view when a plane arrives. A timed stay can end with
+  // planes still overhead, so there every new arrival counts (and restarts the
+  // stay); otherwise only the first plane into an empty zone does.
+  const uint32_t holdMs = gCfg.overheadHoldSec * 1000UL;
+  if (gCfg.autoOverhead && (gCfg.viewMask & (1 << VIEW_OVERHEAD)) &&
+      (holdMs ? arrival >= 0 : n > 0 && sPrevOverheadCount == 0)) {
+    if (!sAutoSwitched && sView != VIEW_OVERHEAD && !sDetail && now - sLastTouchMs > 10000) {
+      sPrevView = sView;
+      setView(VIEW_OVERHEAD);
+      sAutoSwitched = true;
     }
+    if (sAutoSwitched) {
+      sAutoSince = now;
+      if (arrival >= 0) strlcpy(sOverHex, gFlights.ac[list[arrival]].hex, sizeof(sOverHex));
+    }
+  }
+  // ...and go back at once when the last plane has left, or when the time is up
+  if (sAutoSwitched && (!n || (holdMs && now - sAutoSince >= holdMs))) {
+    setView(sPrevView);
+    sAutoSwitched = false;
   }
   sPrevOverheadCount = n;
 
-  // chime when a plane we haven't seen overhead yet enters the zone
-  bool newcomer = false;
-  for (int i = 0; i < n; i++) {
-    bool known = false;
-    for (int j = 0; j < 4; j++)
-      if (!strcmp(sPrevOverHex[j], gFlights.ac[list[i]].hex)) known = true;
-    if (!known) newcomer = true;
+  // the list is sorted by distance, so follow the chosen aircraft as it moves in it
+  if (sOverHex[0]) {
+    int at = -1;
+    for (int i = 0; i < n; i++)
+      if (!strcmp(gFlights.ac[list[i]].hex, sOverHex)) at = i;
+    if (at < 0) sOverHex[0] = 0;
+    sOverIdx = at < 0 ? 0 : at;
   }
-  if (newcomer && gFlights.updatedMs) soundChime();
+
+  // Details for an aircraft that has left the feed: back to the start-up view after a while
+  if (!sDetail || findHex(sSelHex) >= 0) sGoneSince = 0;
+  else if (!sGoneSince) sGoneSince = now | 1;
+  else if (gCfg.detailGoneSec && (int32_t)(now - sGoneSince) >= (int32_t)(gCfg.detailGoneSec * 1000UL)) {
+    sSelHex[0] = 0;
+    sGoneSince = 0;
+    uiResetView();
+  }
+
+  // chime when a plane we haven't seen overhead yet enters the zone
+  if (arrival >= 0 && gFlights.updatedMs) soundChime();
   memset(sPrevOverHex, 0, sizeof(sPrevOverHex));
   for (int i = 0; i < n; i++) strlcpy(sPrevOverHex[i], gFlights.ac[list[i]].hex, sizeof(sPrevOverHex[i]));
 
@@ -1275,12 +1350,7 @@ void uiLoop() {
     lockData();  // held per strip so the fetch task is never blocked for long
     if (sOverlayUntil) renderOverlay(g);
     else if (sDetail) renderDetail(g);
-    else switch (sView) {
-        case VIEW_RADAR: renderRadar(g); break;
-        case VIEW_OVERHEAD: renderOverhead(g); break;
-        case VIEW_LIST: renderList(g); break;
-        default: renderInfo(g); break;
-      }
+    else renderView(g, sView);
     unlockData();
   });
 }

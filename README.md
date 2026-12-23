@@ -8,16 +8,17 @@ Each screen is laid out for the 320×240 panel in landscape. To change screen, t
 
 | Screen | What's on it |
 |---|---|
-| **Radar** | A 240×240 scope with range rings, a north marker and an animated sweep. Aircraft are drawn as arrows coloured by altitude (orange is low, magenta is above 40,000 ft). Each has a callsign tag, altitude in hundreds of ft with a climb/descent arrow, a position trail and a 1-minute heading line. The 80 px side panel has **−/+** range buttons (2–150 nm / 5–250 km / 2–150 mi), the selected or nearest flight (callsign, type, registration, airline, altitude, speed, distance, route), and a VIEW button. Tap an aircraft to select it: the button becomes **DETAILS**. |
-| **Overhead** | A full-screen card for whatever is overhead right now: large callsign, airline, route (e.g. **LHR → KRK** with city names), aircraft model, registration, ICAO type and squawk. Below are tiles for altitude (plus vertical rate), speed, heading (with an arrow) and distance/direction. Tap left or right to step through several aircraft. With nothing overhead it shows "Clear skies" and the next closest aircraft. |
-| **Details** | Opened from the radar with an aircraft selected. The Overhead card for that aircraft, plus an info line with ICAO hex, squawk, category, owner and position. Each part can be switched off under On screen → Details page. Tap anywhere to go back to the radar. |
+| **Radar** | A 240×240 scope with range rings, a north marker and an animated sweep. Aircraft are drawn as arrows coloured by altitude (orange is low, magenta is above 40,000 ft). Each has a callsign tag, altitude in hundreds of ft with a climb/descent arrow, a position trail and a 1-minute heading line. The 80 px side panel has **−/+** range buttons (2–150 nm / 5–250 km / 2–150 mi), the selected or nearest flight (callsign, type, registration, airline, altitude with a climb/descent icon, speed, distance, route), and a VIEW button. Tap an aircraft to select it: the button becomes **DETAILS**. |
+| **Overhead** | A full-screen card for whatever is overhead right now: large callsign, airline, route (e.g. **LHR → KRK** with city names), aircraft model, registration, ICAO type and squawk. Below are tiles for altitude (plus vertical rate and a climb/descend/level icon), speed, heading (with an arrow) and distance/direction. Tap left or right to step through several aircraft. With nothing overhead it shows "Clear skies" and the next closest aircraft. |
+| **Details** | Opened from the radar with an aircraft selected. The Overhead card for that aircraft, plus an info line with ICAO hex, squawk, category, owner and position. Each part can be switched off under On screen → Details page. Tap anywhere to go back to the radar. If the aircraft leaves the feed, the screen counts down and returns to the start-up view. |
 | **Nearest** | A table of the 9 nearest aircraft: flight, type, altitude (colour-coded, with a climb/descent marker), speed, distance and direction. Tap a row to show that aircraft on the radar. |
 | **Info** | The settings URL in large text, `http://skyradar.local`, Wi-Fi network and signal, feed status, location, local time and time zone, uptime and firmware version. |
 
 On start-up, a screen shows the settings address for 15 s. After that it is always on the Info screen.
 
 **Extras:**
-- The device switches to Overhead automatically when a plane arrives and switches back when it has gone.
+- The device switches to Overhead automatically when a plane arrives. It switches back when the plane has gone, or after a set time. "Clear skies" is only shown if you (or auto-cycle) opened Overhead.
+- **Climb/descent icons:** an up or down triangle next to the altitude. Level flight (up to 300 ft/min either way) shows a flat bar on Overhead and Details, and no icon on the radar.
 - It plays a **flyby chime** when a new plane comes overhead.
 - **RGB LED:** blinks green while something is overhead and red for emergency squawks (7500/7600/7700). Emergency aircraft are also boxed in red on the radar.
 - **Night dimming** and **quiet hours**, so the screen and chime don't disturb you at night.
@@ -39,7 +40,7 @@ Open `http://<device-ip>` or `http://skyradar.local`. You can set:
 
 - **Location:** place search (OpenStreetMap), latitude/longitude, a map preview, and the name shown on screen.
 - **Data source:** provider, API key or header, OpenSky credentials, refresh interval, online lookups.
-- **Views:** which screens are in the cycle, start-up screen, radar range, overhead radius and ceiling, auto-switch to Overhead, auto-cycle timer.
+- **Views:** which screens are in the cycle, start-up screen, radar range, overhead radius and ceiling, auto-switch to Overhead and how long to stay there (until the plane leaves, or a number of seconds), how long to stay on Details once its flight is gone, auto-cycle timer.
 - **Filters:** minimum and maximum altitude, hide aircraft on the ground.
 - **Sweep speed:** one turn per data refresh (default), or a set number of seconds per turn. While the sweep is on screen, each refresh is requested as the beam passes north.
 - **On screen:** switch each element of the Radar and Overhead screens on or off: sweep, labels, trails, vectors, ring distances, compass letters, clock, data age, location name, and each side-panel field; on Overhead the airline, route, model, registration line, each tile (the rest share the width) and "next closest".

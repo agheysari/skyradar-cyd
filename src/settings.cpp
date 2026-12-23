@@ -31,6 +31,8 @@ void settingsDefaults(Settings& s) {
   s.startView = VIEW_RADAR;
   s.cycleSec = 0;
   s.autoOverhead = true;
+  s.overheadHoldSec = 0;
+  s.detailGoneSec = 10;
   s.minAltFt = 0; s.maxAltFt = 0;
   s.hideGround = true;
   s.sweep = true; s.labels = true; s.altLabels = true; s.trails = true; s.vectors = true;
@@ -108,6 +110,8 @@ void settingsToJson(const Settings& s, JsonObject o, bool secrets) {
   o["startView"] = s.startView;
   o["cycleSec"] = s.cycleSec;
   o["autoOverhead"] = s.autoOverhead;
+  o["overheadHoldSec"] = s.overheadHoldSec;
+  o["detailGoneSec"] = s.detailGoneSec;
   o["minAltFt"] = s.minAltFt;
   o["maxAltFt"] = s.maxAltFt;
   o["hideGround"] = s.hideGround;
@@ -238,6 +242,8 @@ uint32_t settingsFromJson(Settings& s, JsonObjectConst o) {
   if (getNum(o, "startView", s.startView, 0, VIEW_COUNT - 1)) chg |= CHG_VIEW;
   getNum(o, "cycleSec", s.cycleSec, 0, 3600);
   getBool(o, "autoOverhead", s.autoOverhead);
+  getNum(o, "overheadHoldSec", s.overheadHoldSec, 0, 3600);
+  getNum(o, "detailGoneSec", s.detailGoneSec, 0, 3600);
   if (getNum(o, "minAltFt", s.minAltFt, 0, 60000)) chg |= CHG_FETCH;
   if (getNum(o, "maxAltFt", s.maxAltFt, 0, 60000)) chg |= CHG_FETCH;
   if (getBool(o, "hideGround", s.hideGround)) chg |= CHG_FETCH;

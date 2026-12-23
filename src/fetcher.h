@@ -3,6 +3,7 @@
 #include "common.h"
 
 void fetcherBegin();
+void fetcherPause(bool on);           // stop fetching during a firmware upload; waits for a running request
 void fetcherForceRefresh();
 uint32_t fetcherIntervalSec();  // effective refresh interval (providers may enforce a minimum)
 // While the radar sweep is on screen, refreshes are timed by it: a due refresh

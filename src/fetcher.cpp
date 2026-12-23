@@ -35,6 +35,12 @@ void fetcherForceRefresh() { sForce = true; }
 static volatile bool sNorth = false;
 static volatile uint32_t sSweepSeen = 0;
 void fetcherSweepNorth() { sNorth = true; }
+static volatile bool sPaused = false, sBusy = false;
+void fetcherPause(bool on) {
+  sPaused = on;
+  // let a request that is already running finish
+  for (uint32_t t0 = millis(); on && sBusy && millis() - t0 < 10000;) delay(20);
+}
 void fetcherSweepAlive() { sSweepSeen = millis() | 1; }
 
 // ---------------------------------------------------------------- helpers
@@ -643,6 +649,13 @@ static void fetchTask(void*) {
   uint32_t nextFetch = 0;
   bool lastOk = true;
   for (;;) {
+    sBusy = false;
+    if (sPaused) {
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+    sBusy = true;
+    if (sPaused) continue;  // paused between the two lines above
     if (WiFi.status() != WL_CONNECTED) {
       lockData();
       strlcpy(gFlights.status, "Wi-Fi disconnected", sizeof(gFlights.status));

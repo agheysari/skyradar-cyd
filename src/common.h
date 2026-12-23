@@ -5,7 +5,7 @@
 #include <freertos/semphr.h>
 
 #define FW_NAME     "SkyRadar"
-#define FW_VERSION  "1.0.0"
+#define FW_VERSION  "1.1.0"
 
 #define MAX_AIRCRAFT  100   // nearest N aircraft kept per update
 #define TRAIL_LEN     6     // positions remembered per aircraft

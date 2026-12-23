@@ -22,3 +22,4 @@ Records 0001–0009 were written on 2026-12-20. They record decisions made while
 | [0007](0007-the-sweep-turns-once-per-refresh-and-fetches-at-north.md) | The sweep turns once per refresh, and refreshes start at north | accepted |
 | [0008](0008-the-browser-writes-the-posix-time-zone-rule.md) | The browser writes the POSIX time-zone rule | accepted |
 | [0009](0009-screen-elements-are-bit-flags-migrated-by-a-version-key.md) | Screen elements are bit flags, migrated by a version key | accepted |
+| [0010](0010-automatic-screens-go-back-by-themselves.md) | Screens opened by the device go back by themselves | accepted |
