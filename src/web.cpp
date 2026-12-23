@@ -156,6 +156,31 @@ static void handleAircraft() {
   sendJson(doc);
 }
 
+// What the display shows right now, as a 16-bit BMP.
+static void handleScreen() {
+  if (!authed()) return;
+  static const uint32_t PIXELS = 320 * 240 * 2;
+  uint8_t h[66] = {'B', 'M'};
+  auto u32 = [&](int at, uint32_t v) { memcpy(h + at, &v, 4); };
+  u32(2, sizeof(h) + PIXELS);
+  u32(10, sizeof(h));
+  u32(14, 40);
+  u32(18, 320);
+  u32(22, (uint32_t)-240);  // negative: top row first
+  h[26] = 1;
+  h[28] = 16;
+  h[30] = 3;  // the three colour masks follow
+  u32(34, PIXELS);
+  u32(54, 0xF800);
+  u32(58, 0x07E0);
+  u32(62, 0x001F);
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(sizeof(h) + PIXELS);
+  server.send(200, "image/bmp", "");
+  server.sendContent((const char*)h, sizeof(h));
+  uiScreenshot([](const uint8_t* data, size_t len) { server.sendContent((const char*)data, len); });
+}
+
 static void handleAction() {
   if (!authed()) return;
   String a = server.arg("do");
@@ -164,7 +189,11 @@ static void handleAction() {
   else if (a == "wifireset") act = ACT_WIFI_RESET;
   else if (a == "calibrate") act = ACT_CALIBRATE;
   else if (a == "nextview") act = ACT_NEXT_VIEW;
-  else if (a == "testsound") {
+  else if (a == "tap") {  // as if the screen was touched there
+    uiTap(constrain(server.arg("x").toInt(), 0, 319), constrain(server.arg("y").toInt(), 0, 239));
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  } else if (a == "testsound") {
     soundChime(false);
     server.send(200, "application/json", "{\"ok\":true}");
     return;
@@ -238,6 +267,7 @@ void webBegin() {
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/aircraft", HTTP_GET, handleAircraft);
   server.on("/api/action", HTTP_POST, handleAction);
+  server.on("/api/screen", HTTP_GET, handleScreen);
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.onNotFound([]() {
     // captive-portal style redirect for anything unknown

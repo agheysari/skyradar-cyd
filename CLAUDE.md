@@ -21,6 +21,7 @@ python -m platformio run -e cyd -t upload --upload-port COM4
 
 - The owner's CYD answers at `http://skyradar.local` or its IP address on the LAN (shown on the Info screen).
 - `GET /api/status` reports `frameMs` and `pushMs`. Check them after any change to drawing. Radar frames are about 35–40 ms.
+- `GET /api/screen` is a BMP of what the display shows, with the Wi-Fi name, IP address and coordinates hidden. `POST /api/action?do=tap&x=&y=` taps the screen. Use both to check drawing. README pictures are in `docs/images`: take them at a public location, never the owner's.
 - `GET/POST /api/config` reads and changes settings. Restore any setting you change for a test.
 - Never call `/api/action?do=factory` or `do=wifireset` on the owner's device without asking: they wipe settings.
 

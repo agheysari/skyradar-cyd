@@ -16,3 +16,7 @@ bool uiCalibrate(void (*idle)());  // interactive touch calibration
 uint8_t uiCurrentView();
 uint32_t uiFrameUs();  // last frame render time
 uint32_t uiPushUs();   // of which SPI push
+
+// Draw the current screen again and hand it to out() as 320x240 RGB565 pixels
+// (little-endian, top row first), a strip at a time. Network details are masked.
+bool uiScreenshot(void (*out)(const uint8_t* data, size_t len));

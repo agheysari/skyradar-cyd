@@ -195,6 +195,7 @@ static uint32_t sOverlayUntil = 0;
 static uint32_t sLastFrame = 0;
 static uint8_t sCurBrightness = 0;
 static char sIp[20] = "0.0.0.0";
+static bool sMask = false;            // drawing a screenshot: leave out network details and coordinates
 
 // list view row -> aircraft hex, filled while rendering
 static char sRowHex[9][7];
@@ -1092,7 +1093,7 @@ static void drawCard(TFT_eSPI& g, const Aircraft& a, bool detail) {
     if (m & DT_SQUAWK) { snprintf(p, sizeof(p), "Squawk %s", a.squawk[0] ? a.squawk : "-"); add(l1, sizeof(l1), p); }
     if (m & DT_CAT) { snprintf(p, sizeof(p), "Cat %s", a.category[0] ? a.category : "-"); add(l1, sizeof(l1), p); }
     if ((m & DT_OWNER) && e && e->owner[0]) { snprintf(p, sizeof(p), "Owner %s", e->owner); add(l2, sizeof(l2), p); }
-    if (m & DT_POS) { snprintf(p, sizeof(p), "%.4f, %.4f", a.lat, a.lon); add(l2, sizeof(l2), p); }
+    if ((m & DT_POS) && !sMask) { snprintf(p, sizeof(p), "%.4f, %.4f", a.lat, a.lon); add(l2, sizeof(l2), p); }
     int lines = (*l1 ? 1 : 0) + (*l2 ? 1 : 0);
     if (lines) {
       ty = 154 + 9 * lines;
@@ -1299,13 +1300,13 @@ static void renderInfo(TFT_eSPI& g) {
   g.fillRect(0, 0, 320, 240, C_BG);
   header(g, "SETTINGS", nullptr);
   text(g, "Open on a phone or PC on this Wi-Fi:", 160, 30, C_DIM, 2, TC_DATUM);
-  snprintf(url, sizeof(url), "http://%s", sIp);
+  snprintf(url, sizeof(url), "http://%s", sMask ? "192.168.x.x" : sIp);
   ftext(g, url, 160, 50, C_ACC, &FreeSansBold12pt7b, TC_DATUM);
   snprintf(b, sizeof(b), "or http://%s.local", gCfg.hostname);
   text(g, b, 160, 80, C_TEXT, 2, TC_DATUM);
   g.drawFastHLine(8, 100, 304, sTheme->flat ? C_RING_DIM : C_PANEL);
 
-  snprintf(b, sizeof(b), "%s (%d dBm)", WiFi.SSID().c_str(), WiFi.RSSI());
+  snprintf(b, sizeof(b), "%s (%d dBm)", sMask ? "your Wi-Fi" : WiFi.SSID().c_str(), WiFi.RSSI());
   infoLine(g, 104, "Wi-Fi", b);
   snprintf(b, sizeof(b), "%s - %s", providerName(gCfg.provider), gFlights.status);
   infoLine(g, 123, "Source", b, gFlights.lastOk ? C_TEXT : C_RED);
@@ -1314,15 +1315,22 @@ static void renderInfo(TFT_eSPI& g) {
              (unsigned long)gFlights.lastFetchMs);
   else strlcpy(b, "never", sizeof(b));
   infoLine(g, 142, "Updated", b);
-  snprintf(b, sizeof(b), "%s  %.4f, %.4f", gCfg.locName, gCfg.lat, gCfg.lon);
+  if (sMask) strlcpy(b, gCfg.locName, sizeof(b));
+  else snprintf(b, sizeof(b), "%s  %.4f, %.4f", gCfg.locName, gCfg.lat, gCfg.lon);
   infoLine(g, 161, "Location", b);
   char clk[8];
   clockStr(clk, sizeof(clk));
   snprintf(b, sizeof(b), "%s  %s", clk, gCfg.tzName[0] ? gCfg.tzName : gCfg.tz);
   infoLine(g, 180, "Time", b);
-  uint32_t up = millis() / 1000;
+  // read once per frame: a change between two strips would cut the text in half
+  static uint32_t infoFrame = 0, up = 0, heap = 0;
+  if (infoFrame != sFrameNo) {
+    infoFrame = sFrameNo;
+    up = millis() / 1000;
+    heap = ESP.getFreeHeap();
+  }
   snprintf(b, sizeof(b), "%luh %02lum   heap %u KB", (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60),
-           ESP.getFreeHeap() / 1024);
+           (unsigned)(heap / 1024));
   infoLine(g, 199, "Uptime", b);
   snprintf(b, sizeof(b), "%s %s", FW_NAME, FW_VERSION);
   infoLine(g, 218, "Firmware", b);
@@ -1346,7 +1354,7 @@ static void renderOverlay(TFT_eSPI& g) {
   g.fillRect(0, 0, 320, 240, C_BG);
   ftext(g, FW_NAME, 160, 24, C_ACC, &FreeSansBold18pt7b, TC_DATUM);
   text(g, "Connected! Settings page:", 160, 78, C_DIM, 2, TC_DATUM);
-  snprintf(url, sizeof(url), "http://%s", sIp);
+  snprintf(url, sizeof(url), "http://%s", sMask ? "192.168.x.x" : sIp);
   ftext(g, url, 160, 102, C_TEXT, &FreeSansBold12pt7b, TC_DATUM);
   snprintf(url, sizeof(url), "http://%s.local", gCfg.hostname);
   text(g, url, 160, 136, C_TEXT, 2, TC_DATUM);
@@ -1583,6 +1591,35 @@ static void autoLogic() {
   }
 }
 
+static void drawScreen(TFT_eSPI& g) {
+  lockData();  // held per strip so the fetch task is never blocked for long
+  if (sOverlayUntil) renderOverlay(g);
+  else if (sDetail) renderDetail(g);
+  else renderView(g, sView);
+  unlockData();
+}
+
+// Runs in the main loop (web server), so never at the same time as uiLoop().
+bool uiScreenshot(void (*out)(const uint8_t* data, size_t len)) {
+  if (!sSprOk) return false;
+  sMask = true;
+  sFrameNo++;
+  for (int y = 0; y < 240; y += STRIP_H) {
+    sStripY0 = y;
+    sStripY1 = y + STRIP_H;
+    spr.setViewport(0, -y, 320, 240, true);
+    drawScreen(spr);
+    spr.resetViewport();
+    uint16_t* p = (uint16_t*)spr.getPointer();
+    for (int i = 0; i < 320 * STRIP_H; i++) p[i] = __builtin_bswap16(p[i]);  // the panel wants big-endian
+    out((const uint8_t*)p, 320 * STRIP_H * 2);
+  }
+  sStripY0 = 0;
+  sStripY1 = 240;
+  sMask = false;
+  return true;
+}
+
 void uiLoop() {
   static uint32_t lastSec = 0;
   uint32_t now = millis();
@@ -1602,13 +1639,7 @@ void uiLoop() {
   lockData();
   autoLogic();
   unlockData();
-  frame([](TFT_eSPI& g) {
-    lockData();  // held per strip so the fetch task is never blocked for long
-    if (sOverlayUntil) renderOverlay(g);
-    else if (sDetail) renderDetail(g);
-    else renderView(g, sView);
-    unlockData();
-  });
+  frame(drawScreen);
 }
 
 bool uiCalibrate(void (*idle)()) {
