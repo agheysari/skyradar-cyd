@@ -85,6 +85,7 @@ static void handleStatus() {
   doc["heap"] = ESP.getFreeHeap();
   doc["minHeap"] = ESP.getMinFreeHeap();
   doc["view"] = viewName(uiCurrentView());
+  doc["panel"] = uiPanel();
   doc["frameMs"] = uiFrameUs() / 1000;
   doc["pushMs"] = uiPushUs() / 1000;
   time_t now = time(nullptr);

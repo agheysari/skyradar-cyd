@@ -14,6 +14,7 @@ void uiTap(int x, int y);
 void uiNextView();
 bool uiCalibrate(void (*idle)());  // interactive touch calibration
 uint8_t uiCurrentView();
+const char* uiPanel();  // display chip in use
 uint32_t uiFrameUs();  // last frame render time
 uint32_t uiPushUs();   // of which SPI push
 

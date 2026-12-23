@@ -40,6 +40,30 @@ static int sStripY0 = 0, sStripY1 = 240;
 static uint32_t sFrameNo = 0;  // per-frame caches are rebuilt when this changes
 static inline bool inStrip(int y0, int y1) { return y1 >= sStripY0 && y0 < sStripY1; }
 
+// Richer colours for pale panels (Settings::colorBoost), applied to a finished
+// strip of byte-swapped pixels just before it is sent. Middle shades get a little
+// darker and colours move away from grey; black, white and greys stay neutral.
+static void boostStrip(uint16_t* p, int n, int k) {
+  uint16_t last = 0, out = 0;
+  for (; n--; p++) {
+    if (*p != last) {  // neighbours are mostly the same colour
+      last = *p;
+      uint16_t v = __builtin_bswap16(last);
+      int c[3] = {(v >> 11) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31};
+      int lo = min(c[0], min(c[1], c[2])), hi = max(c[0], max(c[1], c[2]));
+      for (int& x : c) x -= x * (255 - x) / 255 * k / 300;
+      if (hi - lo > 12) {  // less than this is a grey, give or take rounding
+        int lum = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
+        lo = min(c[0], min(c[1], c[2]));
+        int gain = min(k * 256 / 120, lo * 256 / max(lum - lo, 1));  // stop at fully saturated: the hue stays
+        for (int& x : c) x = constrain(x + (x - lum) * gain / 256, 0, 255);
+      }
+      out = __builtin_bswap16(((c[0] * 31 + 127) / 255) << 11 | ((c[1] * 63 + 127) / 255) << 5 | ((c[2] * 31 + 127) / 255));
+    }
+    *p = out;
+  }
+}
+
 template <typename F>
 static void frame(F fn) {
   if (!sSprOk) {
@@ -58,6 +82,7 @@ static void frame(F fn) {
     s.setViewport(0, -y, 320, 240, true);
     fn((TFT_eSPI&)s);
     s.resetViewport();
+    if (gCfg.colorBoost) boostStrip((uint16_t*)s.getPointer(), 320 * STRIP_H, gCfg.colorBoost);
     uint32_t p = micros();
     // the sprite already holds byte-swapped pixels; pushImageDMA first waits
     // for the previous strip, whose buffer is the one drawn into next
@@ -1404,8 +1429,55 @@ static uint8_t targetBrightness() {
 
 static uint8_t targetTheme() { return (gCfg.nightTheme && nightNow()) ? THEME_NIGHT : gCfg.theme; }
 
+#ifdef ILI9341_2_DRIVER
+static bool sSt7789 = false;
+
+// Many boards sold as ILI9341 have an ST7789. It understands the ILI9341
+// drawing commands, but reads that chip's voltage and gamma settings as something
+// else: faded colours, and a picture that needs inverting (ADR-0014).
+static bool isSt7789() {
+  SPIClass& spi = tft.getSPIinstance();
+  uint32_t v = 0;
+  spi.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(TFT_CS, LOW);
+  digitalWrite(TFT_DC, LOW);
+  spi.transfer(0x04);  // read display ID
+  digitalWrite(TFT_DC, HIGH);
+  for (int i = 0; i < 4; i++) v = v << 8 | spi.transfer(0);
+  digitalWrite(TFT_CS, HIGH);
+  spi.endTransaction();
+  for (int shift = 0; shift < 3; shift++) {  // the reply starts a bit or two late
+    uint16_t id = (v << shift) >> 8;
+    if (id == 0x81B3 || id == 0x8552) return true;
+  }
+  return false;
+}
+
+// Reset the chip to its own voltages and gamma, then make it act like an
+// ILI9341 for direction and colour order, which TFT_eSPI goes on to set.
+static void setupSt7789() {
+  tft.writecommand(0x01);  // software reset
+  delay(150);
+  tft.writecommand(0x11);  // wake up
+  delay(120);
+  tft.writecommand(0x3A);  // 16-bit pixels
+  tft.writedata(0x55);
+  tft.writecommand(0xC0);  // LCMCTRL: no built-in mirroring, colour swap or inversion
+  tft.writedata(0x00);
+  tft.writecommand(0x29);  // display on
+}
+
+const char* uiPanel() { return sSt7789 ? "ST7789" : "ILI9341"; }
+#else
+const char* uiPanel() { return "ST7789"; }
+#endif
+
 void uiBegin() {
   tft.init();
+#ifdef ILI9341_2_DRIVER
+  for (int i = 0; i < 3 && !sSt7789; i++) sSt7789 = isSt7789();
+  if (sSt7789) setupSt7789();
+#endif
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
   ledcSetup(7, 5000, 8);

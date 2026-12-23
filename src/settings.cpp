@@ -44,6 +44,7 @@ void settingsDefaults(Settings& s) {
   s.dtShow = DT_ALL;
   s.trendIcons = true;
   s.brightness = 200;
+  s.colorBoost = 0;
   s.theme = 0; s.nightTheme = false;
   s.nightDim = false; s.nightFrom = 22; s.nightTo = 7; s.nightBrightness = 20;
   s.flip = false; s.invert = false;
@@ -146,6 +147,7 @@ void settingsToJson(const Settings& s, JsonObject o, bool secrets) {
   o["dtShow"] = s.dtShow;
   o["trendIcons"] = s.trendIcons;
   o["brightness"] = s.brightness;
+  o["colorBoost"] = s.colorBoost;
   o["theme"] = s.theme;
   o["nightTheme"] = s.nightTheme;
   o["nightDim"] = s.nightDim;
@@ -284,6 +286,7 @@ uint32_t settingsFromJson(Settings& s, JsonObjectConst o) {
   getNum(o, "dtShow", s.dtShow, 0, 0xFFFF);
   getBool(o, "trendIcons", s.trendIcons);
   if (getNum(o, "brightness", s.brightness, 5, 255)) chg |= CHG_DISPLAY;
+  getNum(o, "colorBoost", s.colorBoost, 0, 100);  // read on every frame
   if (getNum(o, "theme", s.theme, 0, 17)) chg |= CHG_DISPLAY;
   if (getBool(o, "nightTheme", s.nightTheme)) chg |= CHG_DISPLAY;
   if (getBool(o, "nightDim", s.nightDim)) chg |= CHG_DISPLAY;

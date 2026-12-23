@@ -14,7 +14,7 @@ python -m platformio run -e cyd -t upload --upload-port COM4
 - The project path has a space and is long. Set `PLATFORMIO_WORKSPACE_DIR` to a short folder with no spaces (any folder outside the project works).
 - Without a USB connection, build and then upload over Wi-Fi: `curl -H "Expect:" -F "firmware=@<workspace>/build/cyd/firmware.bin" http://skyradar.local/update`. Fetching pauses during an upload: HTTPS requests at the same time crash the board (firmware 1.0.0 has this fault).
 - After a Wi-Fi upload the new version is on trial for about a minute (ADR-0011): `update` in `/api/status` goes from `checking` to `ok`. Until then it refuses uploads, and a power cut or crash brings back the old version. `failed` means the last update went back.
-- The board is on COM4 (CH340). `-e cyd2usb` is for the ST7789 variant.
+- The board is on COM4 (CH340). The owner's board has an ST7789, which the `cyd` build detects (ADR-0014). `-e cyd2usb` is a fallback.
 - A pre-build script regenerates `src/web_page.h` from `web/index.html`. Never edit `web_page.h`; it is not committed.
 
 ## The device

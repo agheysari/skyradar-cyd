@@ -26,3 +26,4 @@ Records 0001–0009 were written on 2026-12-20. They record decisions made while
 | [0011](0011-new-firmware-runs-on-trial.md) | New firmware runs on trial and goes back if it fails | accepted |
 | [0012](0012-weather-from-open-meteo-or-metar.md) | Weather comes from Open-Meteo or the nearest airport's METAR | accepted |
 | [0013](0013-each-radar-corner-shows-a-chosen-item.md) | Each radar corner shows a chosen item | accepted |
+| [0014](0014-detect-the-display-chip.md) | Detect the display chip and set up the ST7789 properly | accepted |
