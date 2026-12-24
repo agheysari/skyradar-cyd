@@ -40,27 +40,56 @@ static int sStripY0 = 0, sStripY1 = 240;
 static uint32_t sFrameNo = 0;  // per-frame caches are rebuilt when this changes
 static inline bool inStrip(int y0, int y1) { return y1 >= sStripY0 && y0 < sStripY1; }
 
-// Richer colours for pale panels (Settings::colorBoost), applied to a finished
-// strip of byte-swapped pixels just before it is sent. Middle shades get a little
-// darker and colours move away from grey; black, white and greys stay neutral.
-static void boostStrip(uint16_t* p, int n, int k) {
-  uint16_t last = 0, out = 0;
-  for (; n--; p++) {
-    if (*p != last) {  // neighbours are mostly the same colour
-      last = *p;
-      uint16_t v = __builtin_bswap16(last);
-      int c[3] = {(v >> 11) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31};
-      int lo = min(c[0], min(c[1], c[2])), hi = max(c[0], max(c[1], c[2]));
-      for (int& x : c) x -= x * (255 - x) / 255 * k / 300;
-      if (hi - lo > 12) {  // less than this is a grey, give or take rounding
-        int lum = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
-        lo = min(c[0], min(c[1], c[2]));
-        int gain = min(k * 256 / 120, lo * 256 / max(lum - lo, 1));  // stop at fully saturated: the hue stays
-        for (int& x : c) x = constrain(x + (x - lum) * gain / 256, 0, 255);
-      }
-      out = __builtin_bswap16(((c[0] * 31 + 127) / 255) << 11 | ((c[1] * 63 + 127) / 255) << 5 | ((c[2] * 31 + 127) / 255));
+// Corrects for the panel, on a finished strip of byte-swapped pixels just before
+// it is sent (ADR-0015). k is the strength: above 0, middle shades get a little
+// darker and colours move away from grey; below 0, the opposite. warm above 0
+// takes out blue, below 0 red, and either way a little green.
+static bool sSt7789 = false;  // an ST7789 that uiBegin() found and set up
+
+static uint16_t correctPixel(uint16_t px, int k, int warm) {
+  uint16_t v = __builtin_bswap16(px);
+  int c[3] = {(v >> 11) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31};
+  int lo = min(c[0], min(c[1], c[2])), hi = max(c[0], max(c[1], c[2]));
+  for (int& x : c) x -= x * (255 - x) / 255 * k / 300;
+  if (hi - lo > 12) {  // less than this is a grey, give or take rounding
+    int lum = (c[0] * 77 + c[1] * 150 + c[2] * 29) >> 8;
+    lo = min(c[0], min(c[1], c[2]));
+    int gain = min(k * 256 / 120, lo * 256 / max(lum - lo, 1));  // stop at fully saturated: the hue stays
+    for (int& x : c) x = constrain(x + (x - lum) * gain / 256, 0, 255);
+  }
+  c[1] -= c[1] * abs(warm) / 1000;
+  if (warm > 0) c[2] -= c[2] * warm / 200;
+  else c[0] += c[0] * warm / 200;
+  return __builtin_bswap16(((c[0] * 31 + 127) / 255) << 11 | ((c[1] * 63 + 127) / 255) << 5 | ((c[2] * 31 + 127) / 255));
+}
+
+static void IRAM_ATTR correctStrip(uint16_t* p, int n, int k, int warm) {
+  // A screen has few different colours, so results are kept, one per slot.
+  // All zeros is a valid start: black stays black.
+  static struct { uint16_t in, out; } cache[512];
+  static int cacheK = 0, cacheWarm = 0;
+  if (k != cacheK || warm != cacheWarm) {
+    memset(cache, 0, sizeof(cache));
+    cacheK = k;
+    cacheWarm = warm;
+  }
+  auto look = [&](uint16_t px) {
+    auto& e = cache[(px ^ px >> 7) & 511];
+    if (e.in != px) {
+      e.in = px;
+      e.out = correctPixel(px, k, warm);
     }
-    *p = out;
+    return e.out;
+  };
+  // two pixels at a time: neighbours are mostly the same colours
+  uint32_t last = 0, out = 0;
+  for (uint32_t *w = (uint32_t*)p, *end = w + n / 2; w < end; w++) {
+    uint32_t v = *w;
+    if (v != last) {
+      last = v;
+      out = look(v & 0xFFFF) | (uint32_t)look(v >> 16) << 16;
+    }
+    if (v) *w = out;
   }
 }
 
@@ -73,6 +102,10 @@ static void frame(F fn) {
     return;
   }
   uint32_t t0 = micros(), wait = 0;
+  // 50 on both sliders is the standard: a mild correction on an ST7789, which
+  // looks a little pale and bluish, and no change on others
+  const int k = gCfg.colorStrength - 50 + (sSt7789 ? 25 : 0);
+  const int warm = (gCfg.warmth - 50) * 8 / 5 + (sSt7789 ? 20 : 0);
   sFrameNo++;
   if (sDma) tft.startWrite();
   for (int y = 0, n = 0; y < 240; y += STRIP_H, n++) {
@@ -82,7 +115,7 @@ static void frame(F fn) {
     s.setViewport(0, -y, 320, 240, true);
     fn((TFT_eSPI&)s);
     s.resetViewport();
-    if (gCfg.colorBoost) boostStrip((uint16_t*)s.getPointer(), 320 * STRIP_H, gCfg.colorBoost);
+    if (k || warm) correctStrip((uint16_t*)s.getPointer(), 320 * STRIP_H, k, warm);
     uint32_t p = micros();
     // the sprite already holds byte-swapped pixels; pushImageDMA first waits
     // for the previous strip, whose buffer is the one drawn into next
@@ -1430,8 +1463,6 @@ static uint8_t targetBrightness() {
 static uint8_t targetTheme() { return (gCfg.nightTheme && nightNow()) ? THEME_NIGHT : gCfg.theme; }
 
 #ifdef ILI9341_2_DRIVER
-static bool sSt7789 = false;
-
 // Many boards sold as ILI9341 have an ST7789. It understands the ILI9341
 // drawing commands, but reads that chip's voltage and gamma settings as something
 // else: faded colours, and a picture that needs inverting (ADR-0014).

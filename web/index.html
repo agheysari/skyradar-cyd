@@ -248,9 +248,12 @@ output{color:var(--txt);font-weight:600}
     <label class="chk"><input id="nightTheme" type="checkbox">Switch to the Night red theme during night hours</label>
   </details>
   <details class="grp"><summary>Screen &amp; LED <span class="cnt"></span></summary>
-    <label>Colour strength <output id="cbv"></output></label>
-    <input id="colorBoost" type="range" min="0" max="100" step="5" oninput="cbv.value=this.value" onchange="tryBoost()" style="width:100%">
-    <p class="hint">For screens that look pale. The device changes as soon as you let go of the slider.</p>
+    <label>Colour strength <output id="cbv"></output> (paler &larr; 50 &rarr; richer)</label>
+    <input id="colorStrength" type="range" min="0" max="100" oninput="cbv.value=this.value" onchange="tryColour()" style="width:100%">
+    <label>Warmth <output id="wv"></output> (cooler &larr; 50 &rarr; warmer)</label>
+    <input id="warmth" type="range" min="0" max="100" oninput="wv.value=this.value" onchange="tryColour()" style="width:100%">
+    <p class="hint">50 is the standard for your screen type. The device changes as soon as you let go of a slider.</p>
+    <button type="button" onclick="stdColour()">Standard colours</button>
     <label class="chk"><input id="flip" type="checkbox">Rotate screen 180&deg; (USB on the other side)</label>
     <label class="chk"><input id="invert" type="checkbox">Invert colours (if the picture looks like a photo negative)</label>
     <label class="chk"><input id="ledAlert" type="checkbox">RGB LED: green = plane overhead, red = emergency squawk</label>
@@ -342,7 +345,7 @@ try{ZONES=Intl.supportedValuesOf('timeZone')}catch(e){}
 if(!ZONES.includes('UTC'))ZONES.unshift('UTC');
 const BOOLS=['onlineLookup','autoOverhead','hideGround','sweep','labels','altLabels','trails','vectors','trendIcons','nightDim','nightTheme','flip','invert','ledAlert','chime','quietHours'];
 const NUMS=['theme','lat','lon','provider','refreshSec','distUnit','altUnit','spdUnit','tempUnit','weatherSrc','cornerTL','cornerTR','cornerBL','cornerBR','rangeIdx','overheadRadius','startView','cycleSec','detailGoneSec',
-'brightness','colorBoost','nightFrom','nightTo','nightBrightness','chimeVolume','quietFrom','quietTo','calX0','calX1','calY0','calY1'];
+'brightness','colorStrength','warmth','nightFrom','nightTo','nightBrightness','chimeVolume','quietFrom','quietTo','calX0','calX1','calY0','calY1'];
 const ALTS=['overheadMaxAltFt','minAltFt','maxAltFt'];
 const STRS=['locName','customUrl','apiHeader','osClientId','hostname','tz','tzName'];
 let cfg={},units={d:0,a:0,s:0};
@@ -407,7 +410,8 @@ buildThemes();
 ['change','input'].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest('details.grp'))grpCount()}));
 function holdUI(){const a=$("autoOverhead").checked,m=$("holdMode").value==="1";$("holdMode").disabled=!a;$("overheadHoldSec").disabled=!a||!m;if(m&&!(+$("overheadHoldSec").value>0))$("overheadHoldSec").value=30}
 // saved at once, so the effect can be judged on the screen itself
-function tryBoost(){fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colorBoost:+$('colorBoost').value})}).catch(()=>{})}
+function tryColour(){fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({colorStrength:+$('colorStrength').value,warmth:+$('warmth').value})}).catch(()=>{})}
+function stdColour(){for(const[i,o]of[['colorStrength','cbv'],['warmth','wv']])$(i).value=$(o).value=50;tryColour()}
 function sweepUI(){const m=$("sweepMode").value==="1";$("sweepSec").disabled=!m;if(m&&!(+$("sweepSec").value>0))$("sweepSec").value=4}
 function fill(c){
   cfg=c;
@@ -419,7 +423,7 @@ function fill(c){
   document.querySelectorAll('.rs').forEach(e=>e.checked=!!(c.radarShow&(1<<e.value)));
   document.querySelectorAll('.os').forEach(e=>e.checked=!!(c.ohShow&(1<<e.value)));
   document.querySelectorAll('.ds').forEach(e=>e.checked=!!(c.dtShow&(1<<e.value)));
-  $('bv').value=c.brightness;$('cbv').value=c.colorBoost;$('cv').value=c.chimeVolume+'%';
+  $('bv').value=c.brightness;$('cbv').value=c.colorStrength;$('wv').value=c.warmth;$('cv').value=c.chimeVolume+'%';
   $('apiKey').placeholder=c.apiKeySet?'(saved - leave empty to keep)':'';
   $('osClientSecret').placeholder=c.osClientSecretSet?'(saved - leave empty to keep)':'';
   $('webPass').placeholder=c.webPassSet?'(set - leave empty to keep)':'none';

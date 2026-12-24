@@ -49,7 +49,8 @@ struct Settings {
   bool trendIcons;          // climb / descend / level icons next to the altitude (panel, Overhead, Details)
   // Display / hardware
   uint8_t brightness;
-  uint8_t colorBoost;       // 0-100: richer colours for pale panels
+  uint8_t colorStrength;    // 0-100: paler to richer, 50 = standard for the display chip
+  uint8_t warmth;           // 0-100: cooler to warmer, 50 = standard for the display chip
   uint8_t theme;            // colour theme (0 green, 1 amber, 2 blue, 3 high contrast, 4 night red, 5 midnight, 6 vintage CRT, 7 aurora, 8 sunset, 9 ocean, 10 synthwave, 11 spectrum, 12 neon, 13 ember, 14 graphite, 15 teal, 16 crimson, 17 sand)
   bool nightTheme;          // use the night red theme during night hours
   bool nightDim;            // dim the backlight during night hours

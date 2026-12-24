@@ -118,7 +118,7 @@ Open `http://skyradar.local`, or the address on the Info screen, from any phone 
 - **Views:** which screens to use, the start-up screen, radar range, overhead radius and ceiling, automatic switching to Overhead and how long to stay, how long Details stays once its flight has gone, and automatic cycling.
 - **Filters and units:** altitude limits, hide aircraft on the ground; nm/km/mi, ft/m, kt/km/h/mph.
 - **On screen:** switch almost every item on the radar, Overhead and Details on or off. Set the sweep speed, and choose the four radar corners, the weather source and °C or °F.
-- **Display:** theme, brightness, colour strength, night dimming, rotate 180°, invert colours, LED, touch calibration.
+- **Display:** theme, brightness, colour strength, warmth, night dimming, rotate 180°, invert colours, LED, touch calibration.
 - **Flyby chime:** volume, quiet hours and a test button.
 - **System:** time zone, hostname, page password, firmware update, restart, Wi-Fi reset and reset to defaults.
 - **Aircraft now:** a live table of the aircraft nearby.
@@ -161,7 +161,8 @@ Keep the device powered during that minute, because a power cut also counts as a
 | No COM port on Windows | Install the **CH340 driver** (Windows Update → Optional updates, or CH341SER from wch-ic.com). Also check that the cable carries data. |
 | "Filename too long" while building on Windows | Use a short build folder: `set PLATFORMIO_WORKSPACE_DIR=C:\pio-skyradar`, or move the project closer to the drive root. |
 | Colours look like a photo negative | Switch **Invert colours** on or off on the settings page. |
-| Colours look a little pale | Raise **Colour strength** under Display → Screen & LED. |
+| Colours look a little pale | Raise **Colour strength** under Display → Screen & LED. 50 is the standard for your screen type. |
+| Colours look bluish or yellowish | Raise or lower **Warmth** in the same place. |
 | Colours look very faded, or red and blue are swapped | Open `/api/status` on the device. If `panel` says `ILI9341`, your display chip may not have been recognised: install with `-e cyd2usb` instead. |
 | Taps land in the wrong place | Press **Calibrate touch on device** on the settings page and touch the two crosshairs. |
 | The picture is upside down in its case | Switch on **Rotate screen 180°**. |

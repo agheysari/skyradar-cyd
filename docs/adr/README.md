@@ -27,3 +27,4 @@ Records 0001–0009 were written on 2026-12-20. They record decisions made while
 | [0012](0012-weather-from-open-meteo-or-metar.md) | Weather comes from Open-Meteo or the nearest airport's METAR | accepted |
 | [0013](0013-each-radar-corner-shows-a-chosen-item.md) | Each radar corner shows a chosen item | accepted |
 | [0014](0014-detect-the-display-chip.md) | Detect the display chip and set up the ST7789 properly | accepted |
+| [0015](0015-colour-sliders-are-centred-on-a-standard.md) | Colour sliders are centred on a standard for each display chip | accepted |
