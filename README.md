@@ -1,4 +1,4 @@
-# SkyRadar for the Cheap Yellow Display
+# SkyRadar: a live flight radar for the Cheap Yellow Display
 
 **See the planes around you, live, on a small touch screen.** SkyRadar turns the ESP32-2432S028R ("Cheap Yellow Display", 2.8" 320×240) into a desk flight radar. It gets its data from free ADS-B feeds over Wi-Fi, so you need no antenna, account or API key.
 
@@ -84,21 +84,21 @@ The other pictures use Graphite. There are also Spectrum, Ember, Sunset, Ocean, 
 
 ## What you need
 
-- An **ESP32-2432S028R** board. Both the original (one micro-USB port) and the newer version (micro-USB and USB-C) work.
+- An **ESP32-2432S028R** board. These come with one of two display chips. SkyRadar was built and tested on a board with the **ST7789**. It also supports the **ILI9341**, but that hasn't been tried on a real board yet.
 - A USB **data** cable, for the first install only.
 - 2.4 GHz Wi-Fi. The board does not support 5 GHz.
 - Optional: a small 8 Ω speaker (about 1 W) for the chime. It plugs into the 2-pin **SPEAK** connector.
 
 ## Install
 
-1. Install [PlatformIO](https://platformio.org/): the VS Code extension, or `pip install platformio`.
-2. Download this project, connect the board over USB, and run this in the project folder:
+1. Install [Git](https://git-scm.com/downloads), which the build uses to fetch a library, and [PlatformIO](https://platformio.org/): the VS Code extension, or `pip install platformio`.
+2. Download this project (**Code → Download ZIP** at the top of the page, or `git clone`), connect the board over USB, and run this in the project folder:
 
    ```
    pio run -e cyd -t upload
    ```
 
-   These boards come with one of two display chips (ILI9341 or ST7789). The firmware finds out which one you have.
+   The firmware finds out which display chip you have.
 
 3. The screen shows a Wi-Fi network called `SkyRadar-XXXX`. Join it on your phone and choose your home Wi-Fi in the page that opens.
 4. The device restarts and shows the address of its settings page. Open it and set your **location**. Until you do, it shows London Heathrow.
@@ -130,6 +130,8 @@ Open `http://skyradar.local`, or the address on the Info screen, from any phone 
 **Good to know**
 - **"Today" counts** start again at midnight and after a restart. They cover aircraft within the radar range, or the overhead radius if that is larger. The number seen can be about 1% low on a busy day.
 - **Password:** the page has no password until you set one, so anyone on your Wi-Fi can change settings and upload firmware. The user name is `admin`. The page uses plain HTTP, so use it only on a network you trust and don't open it to the internet.
+- **API keys and secrets** are never shown again once saved. The device doesn't check the security certificates of the servers it contacts, so use a key made just for it, not one you rely on elsewhere.
+- **Your location** is sent to the flight data provider with each request, and to the weather service (rounded to about 1 km) if weather is on. The map and place search on the settings page use OpenStreetMap. To share a less exact spot, enter coordinates a little way off.
 - **Time zone:** your browser works out the clock-change rule and the device stores it. If your region changes its rules, choose the zone again in an up-to-date browser and save.
 
 ## Data sources (all free)
@@ -187,6 +189,11 @@ tools/embed_html.py   generates src/web_page.h from web/index.html
 
 JSON API: `GET /api/config`, `POST /api/config`, `GET /api/status`, `GET /api/aircraft`, `GET /api/screen` (a picture of the display), `POST /api/action?do=reboot|wifireset|calibrate|nextview|tap|refresh|testsound|factory`, `POST /update`.
 
+## Contact
+
+- Project: [github.com/agheysari/skyradar-cyd](https://github.com/agheysari/skyradar-cyd)
+- Problems and ideas: [open an issue](https://github.com/agheysari/skyradar-cyd/issues)
+
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Flight data comes from the providers above, under their own terms.
+MIT, see [LICENSE](LICENSE). Flight data comes from the providers above, under their own terms. SkyRadar is a hobby project: positions can be late, wrong or missing, so don't use it for navigation or safety.
